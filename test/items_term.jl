@@ -11,6 +11,203 @@ using TestItemRunner
         is_skipped, is_reused, duration, eta, render_text
 end
 
+@testsnippet TermRenderProbe begin
+    # A real Term column pauses inside render, after the shared IOBuffer has
+    # already been written. This forces the final/background render overlap
+    # without depending on corrupting the buffer by chance.
+    mutable struct RenderProbe <: Term.Progress.AbstractColumn
+        parent::Term.Progress.ProgressJob
+        measure::Term.Measure
+        entered::Channel{Nothing}
+        release::Channel{Nothing}
+        active::Threads.Atomic{Int}
+        overlaps::Threads.Atomic{Int}
+        pause::Threads.Atomic{Bool}
+        fail::Threads.Atomic{Bool}
+    end
+    RenderProbe(job) = RenderProbe(job, Term.Measure(""), Channel{Nothing}(1),
+        Channel{Nothing}(1), Threads.Atomic{Int}(0), Threads.Atomic{Int}(0),
+        Threads.Atomic{Bool}(true), Threads.Atomic{Bool}(false))
+    function Term.Progress.update!(col::RenderProbe, ::String)
+        active = Threads.atomic_add!(col.active, 1)
+        try
+            if active != 0
+                Threads.atomic_add!(col.overlaps, 1)
+                error("overlapping terminal renders")
+            end
+            if Threads.atomic_xchg!(col.pause, false)
+                put!(col.entered, nothing)
+                take!(col.release)
+            end
+            col.fail[] && error("injected terminal render failure")
+            return ""
+        finally
+            Threads.atomic_add!(col.active, -1)
+        end
+    end
+    function probed_root()
+        root = initialize_progress!(:term)
+        probe = lock(root.meta.lock) do
+            job = initialize_progress!(root, 10; description="render probe")
+            probe = RenderProbe(job.impl)
+            push!(job.impl.columns, probe)
+            probe
+        end
+        root, probe
+    end
+end
+
+@testitem "term finalization serializes with an in-flight render and joins it" setup=[TermTestImports, TermRenderProbe] tags=[:unit, :term] begin
+    let
+        root, probe = probed_root()
+        fin = nothing
+        try
+            @test timedwait(() -> isready(probe.entered), 30) === :ok
+            fin = Threads.@spawn try
+                finalize_progress!(root.impl)
+                nothing
+            catch err
+                err
+            end
+            # The old implementation enters the same column a second time,
+            # failing while the first render is still held at the gate.
+            @test timedwait(() -> istaskdone(fin), 0.2) === :timed_out
+        finally
+            put!(probe.release, nothing)
+            if fin !== nothing
+                @test timedwait(() -> istaskdone(fin), 30) === :ok
+                @test fetch(fin) === nothing
+                @test istaskdone(root.meta.thread)
+            end
+            # Also clean up on the old implementation during the positive control.
+            lock(root.meta.lock) do
+                root.impl.running && Term.Progress.stop!(root.impl)
+            end
+            @test timedwait(() -> istaskdone(root.meta.thread), 30) === :ok
+            fetch(root.meta.thread)
+        end
+        @test probe.overlaps[] == 0
+        @test !is_running(root)
+        @test istaskdone(root.meta.thread)
+        @test finalize_progress!(root.impl) === nothing
+    end
+end
+
+@testitem "term mutations share the render lock" setup=[TermTestImports] tags=[:unit, :term] begin
+    let
+        root = initialize_progress!(:term)
+        job = initialize_progress!(root, 100; description="shared updates")
+        try
+            for operation in (
+                () -> update_progress!(job, 3),
+                () -> update_progress!(job),
+                () -> update_progress!(job, Treebars.IncrementBy(2)),
+                () -> update_progress!(job, "message"),
+                () -> update_progress!(job, nothing; detail="metadata"),
+                () -> update_progress!(job, nothing; detail="updated metadata"),
+                () -> finalize_progress!(job.impl),
+            )
+                task = lock(root.meta.lock) do
+                    # @async stays on this thread: yield runs it until it
+                    # completes (old code) or blocks on our lock (fixed code).
+                    task = @async operation()
+                    yield()
+                    @test !istaskdone(task)
+                    task
+                end
+                fetch(task)
+            end
+        finally
+            finalize_progress!(root.impl)
+        end
+        @test istaskdone(root.meta.thread)
+    end
+end
+
+@testitem "term rendering failures stop and join the renderer without losing work errors" setup=[TermTestImports, TermRenderProbe] tags=[:unit, :term] begin
+    let
+        # A raw bar without a background task deterministically exercises a
+        # foreground render failure; managed bars exercise the task path below.
+        bar = Term.Progress.ProgressBar()
+        job = Term.Progress.addjob!(bar; N=2, description="foreground failure")
+        probe = RenderProbe(job)
+        probe.pause[] = false
+        probe.fail[] = true
+        push!(job.columns, probe)
+        Term.Progress.start!(bar)
+        @test_throws "injected terminal render failure" finalize_progress!(bar)
+        @test !bar.running
+        @test bar.task === nothing
+        @test finalize_progress!(bar) === nothing
+
+        # The background renderer fails first. Both a successful callback and
+        # a throwing one must surface that error through with_progress, even
+        # though the bar's running flag is already false.
+        for work_fails in (false, true)
+            work_error = ErrorException("original work failure")
+            seen_root = Ref{Any}(nothing)
+            caught = try
+                with_progress(:term, 2) do job
+                    root = Treebars.root(job)
+                    seen_root[] = root
+                    probe = lock(root.meta.lock) do
+                        probe = RenderProbe(job.impl)
+                        probe.pause[] = false
+                        probe.fail[] = true
+                        push!(job.impl.columns, probe)
+                        probe
+                    end
+                    @test timedwait(() -> istaskdone(root.meta.thread), 30) === :ok
+                    work_fails && throw(work_error)
+                    :result
+                end
+                nothing
+            catch e
+                e
+            end
+            if work_fails
+                @test caught isa CompositeException
+                @test work_error in caught.exceptions
+                @test occursin("injected terminal render failure", sprint(showerror, caught.exceptions[end]))
+            else
+                @test occursin("injected terminal render failure", sprint(showerror, caught))
+            end
+            @test !is_running(seen_root[])
+            @test istaskdone(seen_root[].meta.thread)
+            @test seen_root[].impl.task === nothing
+        end
+    end
+end
+
+@testitem "term concurrent counter and label updates remain coherent" setup=[TermTestImports] tags=[:unit, :term] begin
+    let
+        root = initialize_progress!(:term)
+        job = initialize_progress!(root, 400; description="concurrent updates")
+        try
+            @sync for worker in 1:4
+                Threads.@spawn for i in 1:100
+                    update_progress!(job; detail="worker $worker step $i")
+                    render_text(root)
+                    yield()
+                end
+            end
+            @test job.impl.i == 400
+            @test length(job.meta.labels) == 1
+            @test length(job.children) == 1
+            @test occursin("(400/400)", render_text(root))
+        finally
+            finalize_progress!(root)
+        end
+        @test is_finished(job)
+        @test is_finished(root)
+        @test istaskdone(root.meta.thread)
+        @test !istaskfailed(root.meta.thread)
+        stopped_at = job.impl.stoptime
+        finalize_progress!(job.impl)
+        @test job.impl.stoptime === stopped_at
+    end
+end
+
 @testitem "term backend finalizes without child->parent->child recursion" setup=[TermTestImports] tags=[:unit, :term] begin
     let
         # Terminal state is observable: a stopped job / bar reads not-running.
