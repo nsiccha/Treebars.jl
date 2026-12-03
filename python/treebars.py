@@ -43,7 +43,7 @@ import time
 
 # The Python module's own version; the Treebars.jl commit it is installed from
 # fixes its behaviour, and its test suite pins it to that commit's render_text.
-__version__ = "0.1.0"
+__version__ = "0.1.1"
 
 __all__ = [
     "IncrementBy",

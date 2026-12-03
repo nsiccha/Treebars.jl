@@ -176,12 +176,12 @@ function with_busy_retry(
     random=Base.rand,
 ) where {F,A}
     progress = initialize_progress!(parent; description, transient)
-    started = _retry_clock_seconds(clock)
     nominal_delay = policy.initial_delay
     attempts = 0
     acquired = nothing
 
     try
+        started = _retry_clock_seconds(clock)
         while true
             attempts += 1
             result = acquire()

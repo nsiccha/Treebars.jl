@@ -195,11 +195,21 @@ function _update_labels!(node::ProgressNode; kwargs...)
             nothing
         end
         if isnothing(sjob)
-            sjob = initialize_progress!(node; description, key, value=string(value), transient=false, annotation=true)
-            !isnothing(labs) && (labs[key] = sjob)
-        else
-            update_progress!(sjob, string(value))
+            if isnothing(labs)
+                initialize_progress!(node; description, key, value=string(value), transient=false, annotation=true)
+                continue
+            end
+            # Creation attaches a child, so it must share the dictionary's
+            # transaction with insertion. Separate get/set locks race here.
+            created = Ref(false)
+            sjob = get!(labs, key) do
+                child = initialize_progress!(node; description, key, value=string(value), transient=false, annotation=true)
+                created[] = true
+                child
+            end
+            created[] && continue
         end
+        update_progress!(sjob, string(value))
     end
     node
 end

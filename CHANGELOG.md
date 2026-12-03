@@ -13,11 +13,13 @@ time. Changes before 0.1.1 are recorded in the git history only.
 
 ## 0.1.8
 
+- Fixed: concurrent first updates to the same annotation key create one child.
+- Fixed: an initial busy-retry clock error marks the waiting node failed.
 - Fixed: failed transient children stay attached after wrapper finalization,
   so their failure remains visible. This applies to `with_progress`,
   `with_prepared_progress`, `@progress` and `progress_map`, and to the Python
-  writer's scopes. Cleanup still skips pending children and removes successful
-  transient nodes.
+  writer's scopes (Python package 0.1.1). Cleanup still skips pending children
+  and removes successful transient nodes.
 
 ## 0.1.7
 
