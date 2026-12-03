@@ -618,7 +618,7 @@ version = "0.3.2"
 deps = ["Dates", "JSON", "OrderedCollections", "PrecompileTools"]
 path = ".."
 uuid = "e1e568c4-3a56-40a4-95fa-9b9c6c16fccb"
-version = "0.1.11"
+version = "0.1.12"
 weakdeps = ["HTMXObjects", "HTTP", "Term"]
 
     [deps.Treebars.extensions]

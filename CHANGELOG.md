@@ -11,6 +11,16 @@ floor, for example `[compat] Treebars = "0.1.1"`, so an environment that pins
 an older Treebars commit is refused when it resolves instead of failing at run
 time. Changes before 0.1.1 are recorded in the git history only.
 
+## 0.1.12
+
+- Add phases to explicitly instrumented eager comprehension element blocks.
+  Direct plain, interpolated and conditional markers prepare their labels
+  once per element, preserve returned values and use the existing transient
+  phase lifecycle, including failed-phase retention and pending cleanup.
+- **Breaking:** stray interpolated phase markers now raise the same expansion
+  error as plain and conditional markers. Put markers directly in an explicit
+  progress block, loop body or supported eager comprehension element block.
+
 ## 0.1.11
 
 - Fix: threaded progress uses iterator size traits to select its counter.
