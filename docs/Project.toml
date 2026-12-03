@@ -1,4 +1,6 @@
 [deps]
+PrecompileTools = "aea7be01-6a6a-4083-8856-8a6e6704d82a"
+NodeJS = "2bd173c7-0d6d-553b-b6af-13a54713934c"
 AlgebraOfVega = "a2420894-485a-4f42-a4fc-c4323ec6fb2b"
 Dates = "ade2ca70-3891-5945-98fb-dc099432e06a"
 Documenter = "e30172f5-a6a5-5a46-863b-614d45cd2de4"
@@ -10,8 +12,17 @@ Treebars = "e1e568c4-3a56-40a4-95fa-9b9c6c16fccb"
 [compat]
 AlgebraOfVega = "0.2.29"
 Documenter = "1"
-DocumenterVitepress = "0.3"
+DocumenterVitepress = "0.3.14"
+NodeJS = "2.0.2"
 HTMXObjects = "0.1.1"
 Term = "2"
 Treebars = "0.1.6"
 julia = "1.10"
+
+[sources]
+Treebars = {path = ".."}
+AlgebraOfVega = {url = "https://github.com/nsiccha/AlgebraOfVega.jl", rev = "3f9c6640ed997bffff8d1500be963e6df6cb9c59"}
+HTMXObjects = {url = "https://github.com/nsiccha/HTMXObjects.jl", rev = "77eea594c26780c804c9fcdb558bf88d31ad2820"}
+DocumenterVitepress = {url = "https://github.com/nsiccha/DocumenterVitepress.jl", rev = "35f9df9da53662dfc20d7ee2f7dcc0d243e60073"}
+NodeJS = {url = "https://github.com/nsiccha/NodeJS.jl", rev = "0d6d10698fac72c61f7094bfbe4b65f67330d84c"}
+PrecompileTools = {url = "https://github.com/nsiccha/PrecompileTools.jl", rev = "e1198b45970f68eb507df5088696ce49684c7eff"}

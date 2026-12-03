@@ -17,14 +17,20 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: julia-actions/setup-julia@v2
+      - uses: actions/checkout@v7
+      - uses: julia-actions/setup-julia@v3
         with:
           version: '1.10'
-      - uses: julia-actions/cache@v2
+      - uses: julia-actions/cache@v3
       - name: Install dependencies
         run: |
           julia --project=docs docs/instantiate.jl
+      - name: Install frontend dependencies with strict compatibility checks
+        run: >-
+          julia --project=docs -e 'using DocumenterVitepress;
+          cd("docs") do;
+          run(`$(DocumenterVitepress.npm_cmd()) install --engine-strict --strict-peer-deps`);
+          end'
       - name: Build and deploy
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

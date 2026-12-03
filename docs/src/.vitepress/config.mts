@@ -1,10 +1,14 @@
-import { defineConfig } from 'vitepress'
+import { defineConfig, type HeadConfig } from 'vitepress'
 import { tabsMarkdownPlugin } from 'vitepress-plugin-tabs'
-import { mathjaxPlugin } from './mathjax-plugin'
+import { mathjaxPlugin } from './mathjax-plugin.ts'
 import footnote from "markdown-it-footnote";
 import path from 'path'
 
 const mathjax = mathjaxPlugin()
+await mathjax.init
+
+const versionsJs = 'REPLACE_ME_DOCUMENTER_VITEPRESS_VERSIONS_JS'
+const versionsHead: HeadConfig[] = versionsJs ? [['script', { src: versionsJs }]] : []
 
 const baseTemp = {
   base: 'REPLACE_ME_DOCUMENTER_VITEPRESS',// TODO: replace this in makedocs!
@@ -23,6 +27,8 @@ export default defineConfig({
   cleanUrls: true,
   outDir: 'REPLACE_ME_DOCUMENTER_VITEPRESS', // This is required for MarkdownVitepress to work correctly...
   head: [
+    ...versionsHead,
+    ['script', { src: `${baseTemp.base}siteinfo.js` }],
     ['link', { rel: 'stylesheet', href: `${baseTemp.base}aov/aov.css` }],
     ...['vega.min.js', 'vega-lite.min.js', 'vega-embed.min.js', 'aov-runtime.js']
       .map(name => ['script', { src: `${baseTemp.base}aov/${name}` }]),
@@ -30,6 +36,7 @@ export default defineConfig({
   ],
   
   markdown: {
+    anchor: { slugify: (anchor) => anchor },
     config(md) {
       md.use(tabsMarkdownPlugin);
       md.use(footnote);
@@ -49,7 +56,7 @@ export default defineConfig({
     },
     resolve: {
       alias: {
-        '@': path.resolve(__dirname, '../components')
+        '@': path.resolve(import.meta.dirname, '../components')
       }
     },
     optimizeDeps: {
@@ -76,7 +83,7 @@ export default defineConfig({
         detailedView: true
       }
     },
-    nav: navTemp.nav,
+    nav: [...navTemp.nav, { component: 'VersionPicker' }],
     sidebar: 'REPLACE_ME_DOCUMENTER_VITEPRESS',
     editLink: 'REPLACE_ME_DOCUMENTER_VITEPRESS',
     socialLinks: [
