@@ -71,7 +71,7 @@ end
     @test !occursin("data-treebar-texts", poller)
     @test occursin(">Polling</span>", poller)
     @test occursin("aria-label=\"Pause live updates\"", poller)
-    @test occursin("play?&#39;Resume live updates&#39;:&#39;Pause live updates&#39;", poller)
+    @test occursin("play?&quot;Resume live updates&quot;:&quot;Pause live updates&quot;", poller)
     @test occursin("Background job — running...", poller)
     @test occursin(">Stop</a>", poller)
 
@@ -80,7 +80,7 @@ end
     @test !occursin("data-treebar-texts", board)
     @test occursin("0 running · 1 queued", board)
     @test occursin(" — queued · #3", board)
-    @test occursin("v===&#39;1&#39;?&#39;Resume&#39;:&#39;Pause&#39;;\">Pause</button>", board)
+    @test occursin("v===&#39;1&#39;?&quot;Resume&quot;:&quot;Pause&quot;;\">Pause</button>", board)
     @test occursin("No running jobs.", board)
     @test !occursin("data-treebar-texts", htmx_ws_render(root; id="run"))
     finalize_progress!(root)
@@ -128,7 +128,7 @@ end
     @test occursin(">Läuft</span>", poller)
     @test occursin("aria-label=\"Live-Aktualisierung anhalten\"", poller)
     @test occursin("title=\"Live-Aktualisierung anhalten (die Arbeit läuft im Hintergrund weiter)\"", poller)
-    @test occursin("play?&#39;Live-Aktualisierung fortsetzen&#39;:&#39;Live-Aktualisierung anhalten&#39;", poller)
+    @test occursin("play?&quot;Live-Aktualisierung fortsetzen&quot;:&quot;Live-Aktualisierung anhalten&quot;", poller)
     @test occursin("Preisträgerliste abrufen — läuft …", poller)
     @test occursin(">Abbrechen</a>", poller)
     # Before the first node exists, the badge's elapsed says the work is starting.
@@ -148,13 +148,13 @@ end
     @test occursin("1 laufend · 1 wartend", board)
     @test occursin(" — 3,9 s bisher", board)
     @test occursin(" — wartet · Nr. 2", board)
-    @test occursin("v===&#39;1&#39;?&#39;Fortsetzen&#39;:&#39;Anhalten&#39;;\">Anhalten</button>", board)
+    @test occursin("v===&#39;1&#39;?&quot;Fortsetzen&quot;:&quot;Anhalten&quot;;\">Anhalten</button>", board)
     @test occursin("Keine laufenden Aufträge.", board)
     @test occursin("Keine laufenden Aufträge.", html(htmx_render_board([]; texts=de)))
     @test occursin("Selbst gewählt", html(htmx_render_board([]; texts=de, empty="Selbst gewählt")))
     # Quotes in a word stay data: escaped for the inline handler and the JSON.
     quoted = treebar_texts(:de; board_resume="Weiter'", polling="Läuft \"jetzt\"")
-    @test occursin("?&#39;Weiter\\&#39;&#39;:", html(htmx_render_board(entries; poll_url="/jobs", texts=quoted)))
+    @test occursin("?&quot;Weiter&#39;&quot;:", html(htmx_render_board(entries; poll_url="/jobs", texts=quoted)))
     @test occursin("&quot;Läuft \\&quot;jetzt\\&quot;&quot;", html(htmx_render_board(entries; texts=quoted)))
 
     frame = htmx_ws_render(root; id="lauf", texts=de)
@@ -189,6 +189,65 @@ end
     @test payload["polling"] == custom
     @test payload["running"] == "{elapsed} bisher"
     @test collect(keys(payload)) == string.(collect(ext._CLIENT_TEXTS))
+end
+
+@testitem "Pause button texts survive HTML parsing and JavaScript execution" setup=[TreebarsTestImports] tags=[:unit, :render] begin
+    import JSON
+    using HTMXObjects: h, Raw
+    if get(ENV, "TREEBARS_BROWSER_TESTS", "") != "1"
+        @test_skip true
+    else
+        chrome = something(Sys.which("google-chrome"), Sys.which("chromium"), "")
+        isempty(chrome) && error("TREEBARS_BROWSER_TESTS=1 requires google-chrome or chromium")
+        ext = Base.get_extension(Treebars, :HTMXObjectsExt)
+        words = ["Pause", "Weiter'", "Läuft \"jetzt\" \\ & < >",
+                 "Grüße 🌳 \u2028\u2029", join(Char.(0:31)),
+                 "</script><script>window.injected=true</script>"]
+        views = map(enumerate(words)) do (i, word)
+            texts = treebar_texts(; pause=word, resume=word * " resumed",
+                board_pause=word, board_resume=word * " resumed")
+            h.div(id="case-$i")(
+                h.div(class="treebar-board")(ext._board_pause_button(texts)),
+                h.div(class="treebar-poller")(ext._pause_button(texts),
+                    h.div(class="treebar-poller-inner", hx_trigger="every 1s")()))
+        end
+        # JSON strings are JavaScript literals; protect the surrounding script
+        # element separately from the onclick attributes exercised above.
+        expected = replace(JSON.json(words), "</" => "<\\/")
+        driver = """
+        const words = $expected, checks = [];
+        words.forEach(function(word, i) {
+          const scope = document.getElementById('case-' + (i + 1));
+          const board = scope.querySelector('.treebar-board-pause');
+          const poller = scope.querySelector('.treebar-pause');
+          board.click();
+          checks.push(board.textContent === word + ' resumed');
+          board.click();
+          checks.push(board.textContent === word);
+          poller.click();
+          checks.push(poller.getAttribute('aria-label') === word + ' resumed');
+          poller.click();
+          checks.push(poller.getAttribute('aria-label') === word);
+        });
+        checks.push(window.injected !== true);
+        document.getElementById('result').textContent = JSON.stringify(checks);
+        """
+        page = "<!DOCTYPE html>" * repr(MIME"text/html"(), h.html(
+            h.head(h.meta(charset="utf-8")),
+            h.body(views..., h.pre(id="result")(), h.script(Raw(driver)))))
+        mktempdir() do dir
+            file = joinpath(dir, "pause-texts.html")
+            write(file, page)
+            profile = joinpath(dir, "profile")
+            cmd = `$chrome --headless=new --no-sandbox --disable-gpu --disable-dev-shm-usage --virtual-time-budget=1000 --dump-dom --user-data-dir=$profile file://$file`
+            dom = read(pipeline(cmd; stderr=devnull), String)
+            result = match(r"<pre id=\"result\">([^<]*)</pre>", dom)
+            @test result !== nothing
+            if result !== nothing
+                @test JSON.parse(result.captures[1]) == fill(true, 4length(words) + 1)
+            end
+        end
+    end
 end
 
 # Notes a package writes into progress nodes (`treebar_notes`, snag

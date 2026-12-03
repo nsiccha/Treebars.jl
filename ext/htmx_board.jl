@@ -97,7 +97,7 @@ end
 # its poll requests, drops pushed frames, freezes its clocks and holds lingering
 # items — the `.treebar-pause` mechanism, keyed on the board.
 _board_pause_button(t::TreebarTexts) = h.button(class="treebar-board-pause", type="button",
-    onclick="var b=this.closest('.treebar-board'); if(!b) return; var v=b.dataset.paused==='1'?'0':'1'; b.dataset.paused=v; this.textContent=v==='1'?$(_js_string(t.board_resume)):$(_js_string(t.board_pause));")(t.board_pause)
+    onclick="var b=this.closest('.treebar-board'); if(!b) return; var v=b.dataset.paused==='1'?'0':'1'; b.dataset.paused=v; this.textContent=v==='1'?$(JSON.json(t.board_resume)):$(JSON.json(t.board_pause));")(t.board_pause)
 
 function _board_count(entries, t::TreebarTexts)
     n_running = count(e -> Symbol(e.state) === :running, entries)

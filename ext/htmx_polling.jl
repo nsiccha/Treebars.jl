@@ -465,7 +465,7 @@ _polling_status_tree(status, t::TreebarTexts; kwargs...) = htmx_render(status; k
 _pause_button(t::TreebarTexts) = h.button(class="treebar-pause", type="button",
     aria_label=t.pause,
     title=t.pause_title,
-    onclick="var p=this.closest('.treebar-poller'); if(!p) return; if(!p.querySelector(':scope > .treebar-poller-inner[hx-trigger]')) return; var v=p.dataset.paused==='1'?'0':'1'; p.dataset.paused=v; var play=v==='1'; this.textContent=play?'▶':'❚❚'; this.setAttribute('aria-label',play?$(_js_string(t.resume)):$(_js_string(t.pause))); if(window.__tbSyncBadge) window.__tbSyncBadge(p);")("❚❚")
+    onclick="var p=this.closest('.treebar-poller'); if(!p) return; if(!p.querySelector(':scope > .treebar-poller-inner[hx-trigger]')) return; var v=p.dataset.paused==='1'?'0':'1'; p.dataset.paused=v; var play=v==='1'; this.textContent=play?'▶':'❚❚'; this.setAttribute('aria-label',play?$(JSON.json(t.resume)):$(JSON.json(t.pause))); if(window.__tbSyncBadge) window.__tbSyncBadge(p);")("❚❚")
 
 # First-paint badge content. The status word and elapsed are server-rendered
 # once; the client mirror owns them afterwards. The bar starts indeterminate
