@@ -20,6 +20,7 @@ HTTPExt = "HTTP"
 TermExt = "Term"
 
 [compat]
+Dates = "1.10"
 JSON = "1"
 OrderedCollections = "1, 2"
 PrecompileTools = "1"
