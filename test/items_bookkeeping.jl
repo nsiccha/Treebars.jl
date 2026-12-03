@@ -22,6 +22,46 @@
     end
 end
 
+@testitem "skipping nonpending nodes preserves their tree" tags=[:unit, :lifecycle] begin
+    using Treebars
+    for terminal in (:running, :failed, :finished, :reused)
+        root = initialize_progress!(:state)
+        child = initialize_progress!(root; transient=true)
+        pending = prepare_progress!(child; transient=true)
+        terminal === :failed && fail_progress!(child, ErrorException("expected"))
+        terminal === :finished && finalize_progress!(child)
+        terminal === :reused && reuse_progress!(child)
+        children = collect(root.children)
+        descendants = collect(child.children)
+        pending_state = (is_pending(pending), is_skipped(pending), is_reused(pending))
+        child_state = (is_running(child), is_failed(child), is_finished(child), is_reused(child))
+        skip_progress!(child)
+        @test collect(root.children) == children
+        @test collect(child.children) == descendants
+        @test (is_pending(pending), is_skipped(pending), is_reused(pending)) == pending_state
+        @test (is_running(child), is_failed(child), is_finished(child), is_reused(child)) == child_state
+    end
+
+    root = initialize_progress!(:state)
+    pending = prepare_progress!(root; transient=true)
+    nested = prepare_progress!(pending; transient=true)
+    skip_progress!(pending)
+    @test is_skipped(pending) && is_skipped(nested)
+    @test isempty(root.children) && isempty(pending.children)
+    skip_progress!(pending)
+    @test is_skipped(pending)
+end
+
+@testitem "skipping a backend without pending state preserves its links" tags=[:unit, :lifecycle] begin
+    using Treebars
+    struct NoPendingBackend end
+    root = initialize_progress!(:state)
+    child = ProgressNode(NoPendingBackend(), (; transient=true); parent=root)
+    @test child in root.children
+    skip_progress!(child)
+    @test child in root.children
+end
+
 @testitem "concurrent first annotation updates attach one child" tags=[:unit, :bookkeeping] begin
     using Treebars
     # Yield during the first insertion to exercise competing tasks even on -t1.

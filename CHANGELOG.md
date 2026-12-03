@@ -11,6 +11,12 @@ floor, for example `[compat] Treebars = "0.1.1"`, so an environment that pins
 an older Treebars commit is refused when it resolves instead of failing at run
 time. Changes before 0.1.1 are recorded in the git history only.
 
+## 0.1.9
+
+- Fixed: skipping a running or terminal node leaves its parent link and
+  children unchanged, matching the documented no-op behavior. Only skipped
+  nodes perform recursive pending cleanup and transient detachment.
+
 ## 0.1.8
 
 - Fixed: concurrent first updates to the same annotation key create one child.

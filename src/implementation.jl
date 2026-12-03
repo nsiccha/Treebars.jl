@@ -252,6 +252,9 @@ end
 
 function skip_progress!(node::ProgressNode)
     skip_progress!(node.impl)
+    # The backend may decline to skip a running/terminal node, or have no
+    # pending state. Its no-op must also preserve the node's children/link.
+    is_skipped(node) || return nothing
     # A pending node normally has no children (they are attached as it runs),
     # but if it does they are pending too and equally never going to run.
     for child in node.children
