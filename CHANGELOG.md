@@ -11,6 +11,13 @@ floor, for example `[compat] Treebars = "0.1.1"`, so an environment that pins
 an older Treebars commit is refused when it resolves instead of failing at run
 time. Changes before 0.1.1 are recorded in the git history only.
 
+## 0.1.11
+
+- Fix: threaded progress uses iterator size traits to select its counter.
+  On Julia 1.11 and later, `Threads.@threads :greedy` accepts unsized inputs
+  such as filters and channels without calling `length` or traversing them
+  before work starts. Known-length inputs retain determinate counters.
+
 ## 0.1.10
 
 - Fix: mirror detach and shutdown release observation hooks safely while child

@@ -1,7 +1,7 @@
 # Lowering for serial/threaded loops, comprehensions and map calls.
 # These share the walker in macros.jl and phase-body lowering in macro_phases.jl.
 
-# Threads.@threads for — determinate counter with a thread-safe per-iteration
+# Threads.@threads for — iterator-sized counter with a thread-safe per-iteration
 # increment injected into the loop body (the StateProgress lock makes concurrent
 # increments safe). The original macrocall is preserved (schedule arg and all);
 # only its for-loop body is rewritten. The increment is in a `finally` so it
@@ -16,8 +16,9 @@
 # (phase wrapper or nested @progress) detaches on finalize, so nothing
 # accumulates under concurrency. The lifecycle try/fail/finally is shared via
 # `_iterprogress_sandwich` (same helper as the serial/comprehension forms);
-# this fn differs only in the irreducible init (`length(itr)` counter) and loop
-# emission (preserved macrocall + `finally` increment).
+# this fn differs only in loop emission (preserved macrocall + `finally`
+# increment). Shared iterator-size dispatch also permits unsized inputs with
+# Julia's :greedy scheduler, without traversing or materializing them first.
 function _threads_for_progress_expr(x::Expr, ctx; description)
     forexpr = x.args[end]
     # Compact multi-generator header (`for a in X, b in Y`): `Threads.@threads`
@@ -42,7 +43,7 @@ function _threads_for_progress_expr(x::Expr, ctx; description)
             end
         end)
     newcall = Expr(:macrocall, x.args[1:end-1]..., newfor)
-    init_expr = :($initialize_progress!($(ctx.progress), length($itr);
+    init_expr = :($_iterable_node($(ctx.progress), $itr;
         description=$desc, transient=$(ctx.transient)))
     quote
         local $itr = $(progress_expr(rhs, ctx))
