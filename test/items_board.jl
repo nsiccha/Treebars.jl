@@ -4,8 +4,8 @@ using TestItemRunner
 # (GitHub main 8bde866) to TestItemRunner items: one @testitem per former
 # top-level @testset. Bodies are byte-verbatim ex-testset bodies (deliberately
 # NOT re-indented) inside the `let` hard scope, except the WebSocket harness:
-# a pre-bound listener (cf. StreamingFixtures.capture_stream) instead of the
-# original's listen/close/rebind port race. Tags: every item carries :unit
+# a free port bound by the active HTTP major (cf. StreamingFixtures.capture_stream)
+# instead of the original's listen/close/rebind port race. Tags: every item carries :unit
 # plus :board.
 
 @testmodule BoardFixtures begin
@@ -35,20 +35,28 @@ const _BOARD_GATE = Ref(Base.Event())
 end
 
 function capture_board_frames(run)
-    # HTTP 1.x accepts a pre-bound listener; no guessed or raced test port.
-    socket = Sockets.listen(ip"127.0.0.1", 0)
-    port = last(Sockets.getsockname(socket))
     outcome = Channel{Any}(1)
-    server = HTTP.WebSockets.listen!("127.0.0.1", port; server=socket) do ws
+    handler = function (ws)
         try
             put!(outcome, (:ok, run(ws)))
         catch err
             put!(outcome, (:error, err))
         end
     end
+    # Each HTTP major binds its own free port without a close/rebind race.
+    socket = nothing
+    server, address = if isdefined(HTTP.WebSockets, :server_addr)
+        server = HTTP.WebSockets.listen!(handler, "127.0.0.1", 0)
+        server, HTTP.WebSockets.server_addr(server)
+    else
+        socket = Sockets.listen(ip"127.0.0.1", 0)
+        port = last(Sockets.getsockname(socket))
+        server = HTTP.WebSockets.listen!(handler, "127.0.0.1", port; server=socket)
+        server, "127.0.0.1:$port"
+    end
     frames = String[]
     try
-        HTTP.WebSockets.open("ws://127.0.0.1:$port/feed"; proxy=nothing) do ws
+        HTTP.WebSockets.open("ws://$address/feed"; proxy=nothing) do ws
             for frame in ws
                 push!(frames, String(frame))
             end
@@ -58,7 +66,7 @@ function capture_board_frames(run)
         frames, take!(outcome)
     finally
         close(server)
-        isopen(socket) && close(socket)
+        socket === nothing || !isopen(socket) || close(socket)
     end
 end
 end
