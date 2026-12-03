@@ -158,9 +158,9 @@ _track_for(node::ProgressNode, m) = _find_track(node, m, _Track)
 # change below `x` out until `x` is tracked. Locks are taken parent before
 # child only, so this cannot deadlock against another hook.
 function _mirror_append!(m::ProgressMirror, c::_Track, x::ProgressNode)
-    (@atomic m.open) || return nothing
     held = _lock_children(x)
     try
+        (@atomic m.open) || return nothing
         t = _track_for(x, m)
         if isnothing(t)
             _adopt!(m, x, c.id)
@@ -198,14 +198,20 @@ end
 
 # `x` was removed from the children of `c`'s node; called inside that lock.
 function _mirror_remove!(m::ProgressMirror, c::_Track, x::ProgressNode)
-    (@atomic m.open) || return nothing
-    t = _track_for(x, m)
-    isnothing(t) && return nothing
-    gone = @lock m.spin begin
-        push!(m.ops, (_REMOVE, c.id, t.id))
-        _unref!(m, t, x)
+    # Removal still releases tracks after shutdown starts. Serialize the last
+    # reference and its release with adoption and changes below this child.
+    held = _lock_children(x)
+    try
+        t = _track_for(x, m)
+        isnothing(t) && return nothing
+        gone = @lock m.spin begin
+            (@atomic m.open) && push!(m.ops, (_REMOVE, c.id, t.id))
+            _unref!(m, t, x)
+        end
+        gone && _release!(m, t, x)
+    finally
+        _unlock_children(held)
     end
-    gone && _release!(m, t, x)
     _pending!(m)
 end
 _mirror_remove!(::ProgressMirror, ::_Track, ::Any) = nothing
@@ -217,6 +223,7 @@ _mirror_remove!(::ProgressMirror, ::_Track, ::Any) = nothing
 function _unref!(m::ProgressMirror, t::_Track, node::ProgressNode)
     t.refs -= 1
     t.refs == 0 || return false
+    (@atomic m.open) || return true
     push!(m.ops, (_FORGET, 0, t.id))
     sp = node.impl
     if sp isa StateProgress
@@ -231,7 +238,8 @@ end
 # that no other mirrored node holds. The track lets go of the node, so a
 # finished transient item is not kept alive by a frame still to be sent. A
 # child added concurrently is either seen here (it was tracked before the
-# children's track went) or never reported (after it).
+# children's track went) or never reported (after it). The caller holds the
+# node's children lock through track removal and the child-list read.
 function _release!(m::ProgressMirror, t::_Track, node::ProgressNode)
     @atomic t.node = nothing
     node.impl isa StateProgress && _remove_track!(node.impl, t)
@@ -239,10 +247,15 @@ function _release!(m::ProgressMirror, t::_Track, node::ProgressNode)
     _remove_track!(node.children, t)
     for child in _mirrored_children(node)
         child isa ProgressNode || continue
-        ct = _track_for(child, m)
-        isnothing(ct) && continue
-        gone = @lock m.spin _unref!(m, ct, child)
-        gone && _release!(m, ct, child)
+        held = _lock_children(child)
+        try
+            ct = _track_for(child, m)
+            isnothing(ct) && continue
+            gone = @lock m.spin _unref!(m, ct, child)
+            gone && _release!(m, ct, child)
+        finally
+            _unlock_children(held)
+        end
     end
     nothing
 end
@@ -264,8 +277,13 @@ end
 end
 
 @noinline function _mark_dirty!(m::ProgressMirror, t::_Track)
-    (@atomicswap t.dirty = true) && return nothing
-    @lock m.spin push!(m.dirty, t)
+    @lock m.spin begin
+        # A state hook can still hold an old track after detach or close.
+        # Check under the queue lock so it cannot refill a stopped mirror.
+        (@atomic m.open) && !isnothing(@atomic t.node) || return nothing
+        (@atomicswap t.dirty = true) && return nothing
+        push!(m.dirty, t)
+    end
     _pending!(m)
 end
 
@@ -519,13 +537,13 @@ _description(node::ProgressNode{<:StateProgress}) = lock(() -> node.impl.descrip
 _description(node::ProgressNode) = string(typeof(node.impl))
 
 function _stop!(m::ProgressMirror)
-    @atomic m.open = false
-    followed = Tuple{_Track,ProgressNode}[]
-    _foreach_track((t, node) -> push!(followed, (t, node)), m)
-    for (t, node) in followed
-        @atomic t.node = nothing
-        node.impl isa StateProgress && _remove_track!(node.impl, t)
-        node.children isa ThreadsafeSet && _remove_track!(node.children, t)
+    @lock m.spin @atomic m.open = false
+    held = _lock_children(m.root)
+    try
+        t = _track_for(m.root, m)
+        isnothing(t) || _release!(m, t, m.root)
+    finally
+        _unlock_children(held)
     end
     @lock m.spin begin
         empty!(m.ops)
@@ -533,6 +551,11 @@ function _stop!(m::ProgressMirror)
         empty!(m.left)
         empty!(m.left_hosts)
     end
+    empty!(m.group_ids)
+    empty!(m.groups)
+    empty!(m.group_host)
+    empty!(m.group_sent)
+    empty!(m.host_groups)
     notify(m.wake)
     nothing
 end
