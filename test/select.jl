@@ -5,4 +5,6 @@
 # sandbox drops [sources] and trips "expected package X to be registered",
 # and a developed test/Manifest collides with "can not merge projects").
 # Run after developing the test env once (see test/Project.toml header).
+# Exact keys use SelectiveTests 0.1.1; repeat the flag to select a batch.
+# Explicit selectors with no matching items fail, including in --list mode.
 include(joinpath(@__DIR__, "runtests.jl"))

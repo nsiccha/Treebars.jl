@@ -11,6 +11,7 @@ HTTP = "cd3eb016-35fb-5094-929b-558a96fad6f3"
 JSON = "682c06a0-de6a-54ab-a142-c8b1cf79cde6"
 Pkg = "44cfe95a-1eb2-52ea-b672-e2afdf69b78f"
 Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
+SelectiveTests = "18e2138f-de80-4938-8692-73036667e34d"
 Sockets = "6462fe0b-24de-5631-8697-dd941f90decc"
 Term = "22787eb5-b846-44ae-b979-8e399b8463ab"
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
@@ -20,6 +21,7 @@ Treebars = "e1e568c4-3a56-40a4-95fa-9b9c6c16fccb"
 [compat]
 HTTP = "1, 2"
 JSON = "1"
+SelectiveTests = "0.1.1"
 Term = "2"
 TestItemRunner = "1"
 julia = "1.10"
@@ -42,3 +44,7 @@ rev = "77eea594c26780c804c9fcdb558bf88d31ad2820"
 
 [sources.Treebars]
 path = ".."
+
+[sources.SelectiveTests]
+url = "https://github.com/nsiccha/SelectiveTests.jl.git"
+rev = "0ab7f733778dc2f0158d4208c1b72581c1eb6ec5"
