@@ -38,7 +38,7 @@ jobs:
           git -C ../HTMXObjects.jl checkout 77eea594c26780c804c9fcdb558bf88d31ad2820
           git clone -b dogfood https://github.com/nsiccha/PrecompileTools.jl.git ../PrecompileTools.jl
           git -C ../PrecompileTools.jl checkout e1198b45970f68eb507df5088696ce49684c7eff
-          julia --project=test -e 'using Pkg; Pkg.develop([PackageSpec(path=pwd()), PackageSpec(path="../DynamicObjects.jl"), PackageSpec(path="../HTMX.jl"), PackageSpec(path="../HTMXObjects.jl"), PackageSpec(path="../PrecompileTools.jl")]); Pkg.instantiate(); Pkg.precompile()'
+          julia --project=test -e 'using Pkg, TOML; p = Base.active_project(); d = TOML.parsefile(p); pop!(d, "sources", nothing); open(io -> TOML.print(io, d), p, "w"); Pkg.develop([PackageSpec(path=pwd()), PackageSpec(path="../DynamicObjects.jl"), PackageSpec(path="../HTMX.jl"), PackageSpec(path="../HTMXObjects.jl"), PackageSpec(path="../PrecompileTools.jl")]); Pkg.instantiate(); Pkg.precompile()'
       # Direct include, NOT Pkg.test: Pkg.test's 1.10 sandbox cannot resolve
       # this dep shape (unregistered direct + transitive deps). -tauto: the
       # concurrency stress item only exercises true parallelism with >= 2
