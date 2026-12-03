@@ -145,12 +145,28 @@ _phase_fallback_label(key::Integer) = "Phase $key"
 _merged_label(a, b) = a == b ? a : nothing
 
 # The label of the phase that declared `group`'s plan. `declarer` is untyped,
-# so reading `.label` straight into a `Ref{Union{Nothing,String}}` compiles a
+# so converting `.label` straight to `Union{Nothing,String}` compiles a
 # `convert(::Type{String}, ::Any)` edge that a package adding `convert` methods
 # (CategoricalArrays) invalidates — and every HTML render reaches this code,
 # even with the overview off. The assertion keeps that native code valid.
 _declared_label(group::_PhaseGroup) =
     isnothing(group.declarer) ? nothing : group.declarer.label::Union{Nothing,String}
+
+# One snapshot-owned accumulator per plan. Only labels and counts are mutable
+# inputs, so copy them while holding the group's lock; the live group is never
+# changed by aggregation. Scalars live here directly rather than in Ref cells.
+mutable struct _PhaseSummary
+    keys::Tuple
+    labels::Vector{Union{Nothing,String}}
+    counts::Matrix{Int}
+    items::Int
+    declarer::Any
+    host::Union{Nothing,String}
+    declared::Union{Nothing,String}
+end
+
+_PhaseSummary(group::_PhaseGroup) = _PhaseSummary(group.keys, copy(group.labels),
+    copy(group.counts), group.items, group.declarer, group.host, _declared_label(group))
 
 """
     phase_overview(node) -> Tuple
@@ -191,7 +207,7 @@ phase_overview(nodes) = first(_phase_overview_snapshot(nodes))
 # chain of declaring phases, fixed when the plan is first prepared, so it names
 # the same plan in every snapshot (renderers derive disclosure keys from it).
 function _phase_overview_snapshot(nodes)
-    output = OrderedDict{Any,Any}()
+    output = OrderedDict{Any,_PhaseSummary}()
     records = _PhaseGroup[]
     seen_nodes = Base.IdSet{ProgressNode}()
     seen_groups = Base.IdSet{_PhaseGroup}()
@@ -206,19 +222,15 @@ function _phase_overview_snapshot(nodes)
             if haskey(output, group.key)
                 record = output[group.key]
                 record.counts .+= group.counts
-                record.items[] += group.items
+                record.items += group.items
                 for i in eachindex(record.labels)
                     record.labels[i] = _merged_label(record.labels[i], group.labels[i])
                 end
-                record.host[] = _merged_label(record.host[], group.host)
+                record.host = _merged_label(record.host, group.host)
                 isnothing(group.declarer) ||
-                    (record.declared[] = _merged_label(record.declared[], _declared_label(group)))
+                    (record.declared = _merged_label(record.declared, _declared_label(group)))
             else
-                output[group.key] = (; keys=group.keys, labels=copy(group.labels),
-                    counts=copy(group.counts), items=Ref(group.items),
-                    declarer=group.declarer,
-                    host=Ref{Union{Nothing,String}}(group.host),
-                    declared=Ref{Union{Nothing,String}}(_declared_label(group)))
+                output[group.key] = _PhaseSummary(group)
             end
         end
     end
@@ -254,12 +266,12 @@ function _push_overview_plan!(plans, plan_keys, output, nested, key, parent)
     label = if !isnothing(parent)
         plans[parent.plan].phases[declarer.index].label
     elseif !isnothing(declarer)
-        something(record.declared[], _phase_fallback_label(declarer.phase))
+        something(record.declared, _phase_fallback_label(declarer.phase))
     else
-        host = record.host[]
+        host = record.host
         isnothing(host) || isempty(host) ? nothing : host
     end
-    push!(plans, (; label, parent, items=record.items[], phases))
+    push!(plans, (; label, parent, items=record.items, phases))
     push!(plan_keys, key)
     index = length(plans)
     for child in get(nested, key, ())
