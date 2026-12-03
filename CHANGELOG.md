@@ -11,6 +11,14 @@ floor, for example `[compat] Treebars = "0.1.1"`, so an environment that pins
 an older Treebars commit is refused when it resolves instead of failing at run
 time. Changes before 0.1.1 are recorded in the git history only.
 
+## 0.1.8
+
+- Fixed: failed transient children stay attached after wrapper finalization,
+  so their failure remains visible. This applies to `with_progress`,
+  `with_prepared_progress`, `@progress` and `progress_map`, and to the Python
+  writer's scopes. Cleanup still skips pending children and removes successful
+  transient nodes.
+
 ## 0.1.7
 
 - New: a Python process can report a Treebars tree and keep a live snapshot

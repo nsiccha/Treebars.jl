@@ -213,7 +213,10 @@ class ProgressNode:
                     child._finalize()
                 elif st == "pending":
                     child._skip()
-            self._detach()
+            # Scope cleanup also finalizes after failure. Keep that failure
+            # attached, while still skipping children that never ran.
+            if not self._failed:
+                self._detach()
         self._tree.changed()
 
     def _fail(self):
@@ -317,8 +320,9 @@ def with_progress(parent, N=None, *, description="Running...", transient=False,
     ``"state"`` (the new node is a root) or ``None`` (progress is off: the
     block receives ``None`` and runs as usual). ``N`` is a counter total; an
     integer gives a determinate counter with an ETA, ``None`` an indeterminate
-    node. ``transient=True`` detaches a child once it finishes. The node is
-    finished when the block ends and failed when it raises.
+    node. ``transient=True`` detaches a child once it finishes successfully;
+    a failed child stays attached. The node is finished when the block ends
+    and failed when it raises.
 
     On a root, ``snapshot=path`` keeps a snapshot file of the tree (see
     :func:`snapshot_progress`) and writes it ``final`` after the root ended, so

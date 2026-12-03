@@ -233,7 +233,9 @@ function finalize_progress!(node::ProgressNode)
         end
     end
     propagates_finalization(node) && !isnothing(node.parent) && isrunning(node.parent) && finalize_progress!(node.parent)
-    if istransient(node) && !isnothing(node.parent)
+    # Wrappers finalize in `finally`, including after `fail_progress!`.
+    # Keep the failed node visible while still cleaning up pending children.
+    if istransient(node) && !isnothing(node.parent) && !is_failed(node)
         pop!(node.parent.children, node, nothing)
     end
 end

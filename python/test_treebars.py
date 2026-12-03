@@ -99,6 +99,48 @@ class Lifecycle(unittest.TestCase):
                     self.assertEqual(len(root.children), 1)
             self.assertEqual(root.children, ())
 
+    def test_failed_transient_scopes_stay_attached(self):
+        for prepared in (False, True):
+            with self.subTest(prepared=prepared):
+                with tb.with_progress("state", description="root") as root:
+                    failure = RuntimeError("expected failure")
+                    with self.assertRaises(RuntimeError) as caught:
+                        if prepared:
+                            with tb.with_prepared_phases(root, ["failed step", "unused"],
+                                                         transient=True) as phases:
+                                with tb.with_prepared_progress(phases[0]) as failed:
+                                    raise failure
+                        else:
+                            with tb.with_progress(root, description="failed step",
+                                                  transient=True) as failed:
+                                raise failure
+                    self.assertIs(caught.exception, failure)
+                    self.assertEqual(root.children, (failed,))
+                    self.assertEqual(failed.state, "failed")
+                self.assertEqual(root.children, (failed,))
+                self.assertIn("✗ failed step", tb.render_text(root))
+
+    def test_failed_transient_finalization_still_cleans_pending_children(self):
+        with tb.with_progress("state", description="root") as root:
+            with self.assertRaises(RuntimeError):
+                with tb.with_progress(root, description="failed step", transient=True) as failed:
+                    # Exercise the parent cleanup itself; a phase scope would
+                    # already skip this node before the parent finalizes.
+                    pending = failed._child("not entered", None, False, True)
+                    raise RuntimeError("expected failure")
+            self.assertEqual(pending.state, "skipped")
+            self.assertEqual(root.children, (failed,))
+        self.assertIn("⊘ not entered", tb.render_text(root))
+
+    def test_successful_prepared_transients_still_detach(self):
+        with tb.with_progress("state", description="root") as root:
+            with tb.with_prepared_phases(root, ["finished", "reused", "skipped"],
+                                         transient=True) as phases:
+                with tb.with_prepared_progress(phases[0]):
+                    pass
+                tb.reuse_progress(phases[1])
+            self.assertEqual(root.children, ())
+
     def test_disabled(self):
         with tb.with_progress(None, description="off") as p:
             self.assertIsNone(p)
