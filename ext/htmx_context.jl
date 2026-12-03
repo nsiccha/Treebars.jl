@@ -41,11 +41,6 @@ const _CLIENT_TEXTS = (:running, :eta, :polling, :paused, :pause, :resume, :stal
     :connection_lost, :updates_failing, :retrying, :ended, :board_pause, :board_resume,
     :unit_ms, :unit_s, :unit_min, :unit_h, :unit_d, :unit_space, :decimal)
 
-# A single-quoted JavaScript string literal, for the words inline onclick
-# handlers write.
-_js_string(s::AbstractString) = string("'",
-    replace(s, '\\' => "\\\\", '\'' => "\\'", '\n' => "\\n", '\r' => "\\r"), "'")
-
 _client_texts_json(t::TreebarTexts) =
     JSON.json(NamedTuple{_CLIENT_TEXTS}(map(n -> getfield(t, n), _CLIENT_TEXTS)))
 const _EN_CLIENT_TEXTS_JSON = _client_texts_json(_EN_TEXTS)
