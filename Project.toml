@@ -21,7 +21,7 @@ TermExt = "Term"
 
 [compat]
 JSON = "1"
-OrderedCollections = "1"
+OrderedCollections = "1, 2"
 PrecompileTools = "1"
 Term = "2"
 julia = "1.10"
