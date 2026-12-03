@@ -195,11 +195,21 @@ function _update_labels!(node::ProgressNode; kwargs...)
             nothing
         end
         if isnothing(sjob)
-            sjob = initialize_progress!(node; description, key, value=string(value), transient=false, annotation=true)
-            !isnothing(labs) && (labs[key] = sjob)
-        else
-            update_progress!(sjob, string(value))
+            if isnothing(labs)
+                initialize_progress!(node; description, key, value=string(value), transient=false, annotation=true)
+                continue
+            end
+            # Creation attaches a child, so it must share the dictionary's
+            # transaction with insertion. Separate get/set locks race here.
+            created = Ref(false)
+            sjob = get!(labs, key) do
+                child = initialize_progress!(node; description, key, value=string(value), transient=false, annotation=true)
+                created[] = true
+                child
+            end
+            created[] && continue
         end
+        update_progress!(sjob, string(value))
     end
     node
 end
@@ -233,7 +243,9 @@ function finalize_progress!(node::ProgressNode)
         end
     end
     propagates_finalization(node) && !isnothing(node.parent) && isrunning(node.parent) && finalize_progress!(node.parent)
-    if istransient(node) && !isnothing(node.parent)
+    # Wrappers finalize in `finally`, including after `fail_progress!`.
+    # Keep the failed node visible while still cleaning up pending children.
+    if istransient(node) && !isnothing(node.parent) && !is_failed(node)
         pop!(node.parent.children, node, nothing)
     end
 end
