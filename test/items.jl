@@ -1414,8 +1414,7 @@ naming `@progress "\$(…)"`; the wrappers that do something stay as they were.
             :(@progress p begin @progress "a"; @progress @time 1 + 1; end),   # another macro's arguments
             :(@progress p begin @progress "a"; @progress [i for i in 1:3]; end),
             :(@progress p begin @progress "a"; @progress map(identity, 1:3); end),
-            :(@progress p begin @progress "a"; @progress begin x = 1 end; end),
-            :(@progress p begin @progress "a"; if flag; @progress "inner $k"; end; end))
+            :(@progress p begin @progress "a"; @progress begin x = 1 end; end))
         @test expansion_error(ex) === nothing
     end
     # In a `@progress_scope` body a one-argument wrapper around a loop is not a

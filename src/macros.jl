@@ -113,7 +113,7 @@ end
 # it used to vanish, its time going to the previous phase (snag
 # `phase-marker-wit-1fcdd284`).
 _nested_one_arg(a, ctx) =
-    _is_string_conditional(a) ? _stray_marker_error(_source(a)) :
+    (_is_string_literal(a) || _is_string_conditional(a)) ? _stray_marker_error(_source(a)) :
     _wraps_nothing(a) ? _wraps_nothing_error(a) :
     _build_body(a, nothing, ctx)
 _nested_one_arg(a::AbstractString, ctx) = _stray_marker_error("\"$(a)\"")
@@ -176,6 +176,9 @@ are prepared up front; a phase finishes at the next marker or block exit.
 Unentered phases become skipped. A phase that throws becomes failed and the
 exception is rethrown. Labels may be literal or interpolated strings, or
 conditionals choosing strings, evaluated before the plan begins.
+In an explicitly wrapped eager comprehension, direct markers in the element
+block prepare a separate transient phase plan for each element. Other nested
+positions must use an explicit block; stray markers raise an expansion error.
 
 Within the macro body, `__progress__` denotes the active node. Plain `for`
 and `Threads.@threads for` loops inside it become counters too; nested loop

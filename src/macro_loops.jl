@@ -73,6 +73,7 @@ end
 # recognises both). A bare string in TAIL position is the block's value, not
 # a marker (`_tail_index`), so a body carrying only that stays a bare body
 # with no per-iteration wrapper.
+_has_phase_marker(block) = false
 function _has_phase_marker(block::Expr)
     block.head === :block || return false
     tail = _tail_index(block)
@@ -81,7 +82,7 @@ function _has_phase_marker(block::Expr)
     end
 end
 
-# Route a for-loop body. A block carrying bare phase markers gets a per-iteration,
+# Route a loop or comprehension body. Direct phase markers get a per-iteration,
 # transient, LABEL-LESS wrapper node running the existing `_emit_phases` phase
 # machinery (auto-inlines at render, finalized + detached per iteration so phases
 # don't accumulate). Anything else recurses generically — unchanged behavior.
@@ -169,7 +170,7 @@ function _comprehension_progress_expr(x::Expr, ctx; description)
     node = gensym(:iterprogress)
     itr = gensym(:itr)
     child_ctx = _ctx(node, true)
-    wrapped_elem = progress_expr(elem_body, child_ctx)
+    wrapped_elem = _wrap_for_body(elem_body, child_ctx)
     new_comp = Expr(:comprehension, Expr(:generator, wrapped_elem,
         Expr(:(=), lhs, :($IterableProgress($node, $itr)))))
     _iterable_progress_expr(node, itr, rhs, ctx, desc, new_comp)
