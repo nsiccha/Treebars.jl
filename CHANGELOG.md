@@ -11,6 +11,14 @@ floor, for example `[compat] Treebars = "0.1.1"`, so an environment that pins
 an older Treebars commit is refused when it resolves instead of failing at run
 time. Changes before 0.1.1 are recorded in the git history only.
 
+## 0.1.10
+
+- Fix: mirror detach and shutdown release observation hooks safely while child
+  sets change. Closing a mirror clears retained queues and phase-plan indexes,
+  and late callbacks cannot refill them. Other observers keep their hooks.
+- Fix: a failed opening snapshot write removes its temporary file before
+  propagating the error.
+
 ## 0.1.9
 
 - Fixed: skipping a running or terminal node leaves its parent link and

@@ -302,6 +302,7 @@ end
 end
 
 @noinline function _mark_dirty!(m::ProgressMirror, t::_Track)
+    (@atomic t.dirty) && return nothing
     @lock m.spin begin
         # A state hook can still hold an old track after detach or close.
         # Check under the queue lock so it cannot refill a stopped mirror.
