@@ -129,6 +129,9 @@ mutable struct ProgressMirror
     next_id::Int                      # `spin`
     ops::Vector{_Op}                  # `spin`
     dirty::Vector{_Track}             # `spin`
+    # Roots detached while shutdown walks the graph. Their caller holds a
+    # parent lock, so the shutdown task performs the traversal: `spin`.
+    unwatch::Vector{ProgressNode}
     # Plans of nodes that left the tree, with a node to look for their holder
     # from, and the ids of nodes that left holding plans: `spin`.
     left::Vector{Tuple{_PhaseGroup,ProgressNode}}
@@ -200,13 +203,35 @@ end
 function _mirror_remove!(m::ProgressMirror, c::_Track, x::ProgressNode)
     # Removal still releases tracks after shutdown starts. Serialize the last
     # reference and its release with adoption and changes below this child.
+    t = _track_for(x, m)
+    isnothing(t) && return nothing
+    handled = @lock m.spin begin
+        if !(@atomic m.open)
+            isnothing(@atomic c.node) || push!(m.unwatch, x)
+            true
+        elseif t.refs > 1
+            # No release is needed. Avoid a parent -> child lock pair here:
+            # opposite edge removals in a shared cycle must not deadlock.
+            t.refs -= 1
+            push!(m.ops, (_REMOVE, c.id, t.id))
+            true
+        else
+            false
+        end
+    end
+    handled && return _pending!(m)
     held = _lock_children(x)
     try
         t = _track_for(x, m)
         isnothing(t) && return nothing
         gone = @lock m.spin begin
-            (@atomic m.open) && push!(m.ops, (_REMOVE, c.id, t.id))
-            _unref!(m, t, x)
+            if !(@atomic m.open)
+                isnothing(@atomic c.node) || push!(m.unwatch, x)
+                false
+            else
+                push!(m.ops, (_REMOVE, c.id, t.id))
+                _unref!(m, t, x)
+            end
         end
         gone && _release!(m, t, x)
     finally
@@ -536,14 +561,47 @@ end
 _description(node::ProgressNode{<:StateProgress}) = lock(() -> node.impl.description, node.impl.lock)
 _description(node::ProgressNode) = string(typeof(node.impl))
 
+# Shutdown removes every reachable track, including cycles whose internal
+# edges keep reference counts nonzero. Remove each track and capture its
+# children under the same lock, so concurrent detach cannot hide descendants.
+function _unwatch_mirror(m::ProgressMirror, root::ProgressNode, seen)
+    stack = ProgressNode[root]
+    while !isempty(stack)
+        node = pop!(stack)
+        _first_seen!(seen, node) || continue
+        held = _lock_children(node)
+        try
+            t = _track_for(node, m)
+            if !isnothing(t)
+                @atomic t.node = nothing
+                node.impl isa StateProgress && _remove_track!(node.impl, t)
+                node.children isa ThreadsafeSet && _remove_track!(node.children, t)
+            end
+            append!(stack, _mirrored_children(node))
+        finally
+            _unlock_children(held)
+        end
+    end
+    nothing
+end
+
 function _stop!(m::ProgressMirror)
     @lock m.spin @atomic m.open = false
-    held = _lock_children(m.root)
-    try
-        t = _track_for(m.root, m)
-        isnothing(t) || _release!(m, t, m.root)
-    finally
-        _unlock_children(held)
+    seen = Base.IdSet{ProgressNode}()
+    _unwatch_mirror(m, m.root, seen)
+    # Once every followed parent has lost its track under its children lock,
+    # no structural callback can enqueue another detached root. Reuse `seen`
+    # across batches so shared/cyclic roots are visited only once.
+    while true
+        roots = @lock m.spin begin
+            roots = m.unwatch
+            m.unwatch = ProgressNode[]
+            roots
+        end
+        isempty(roots) && break
+        for root in roots
+            _unwatch_mirror(m, root, seen)
+        end
     end
     @lock m.spin begin
         empty!(m.ops)
@@ -608,7 +666,7 @@ function mirror_progress(send, node::ProgressNode; interval::Real=0.05)
     interval >= 0 || throw(ArgumentError("mirror_progress interval must not be negative, got $interval"))
     m = ProgressMirror(node, send, Float64(interval), round(UInt64, interval * 1e9), _mirror_source(),
         ReentrantLock(), Threads.SpinLock(), Base.Event(true), UInt64(0), true, false, 0, 0,
-        _Op[], _Track[], Tuple{_PhaseGroup,ProgressNode}[], Int[], 0, IdDict{_PhaseGroup,Int}(),
+        _Op[], _Track[], ProgressNode[], Tuple{_PhaseGroup,ProgressNode}[], Int[], 0, IdDict{_PhaseGroup,Int}(),
         Dict{Int,_PhaseGroup}(), Dict{Int,Int}(), Dict{Int,Any}(), Dict{Int,Vector{Int}}())
     lock(m.lock) do
         held = _lock_children(node)

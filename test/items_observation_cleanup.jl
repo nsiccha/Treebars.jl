@@ -173,3 +173,97 @@ end
         end
     end
 end
+
+@testitem "mirror shutdown clears cycles and rejects captured append callbacks" tags=[:unit, :mirror, :observation_cleanup] begin
+    using Treebars
+    for ending in (:close, :send_failure, :detach_during_stop)
+        root = initialize_progress!(:state)
+        a = initialize_progress!(root)
+        b = initialize_progress!(a)
+        add_child!(b, a)
+        other = mirror_progress(_ -> nothing, root; interval=60)
+        sends = Ref(0)
+        m = mirror_progress(root; interval=60) do frame
+            sends[] += 1
+            ending === :send_failure && sends[] > 1 && error("transport failed")
+        end
+        tracks = [Treebars._track_for(n, m) for n in (root, a, b)]
+        try
+            if ending === :close
+                close(m)
+            elseif ending === :send_failure
+                update_progress!(root, "changed")
+                @test_logs (:error, r"could not send a progress frame") flush(m)
+            else
+                task = lock(root.children.lock) do
+                    task = @async lock(() -> Treebars._stop!(m), m.lock)
+                    yield()
+                    @test !isopen(m)
+                    pop!(root.children, a)
+                    task
+                end
+                wait(task)
+            end
+            @test all(n -> isnothing(Treebars._track_for(n, m)), (root, a, b))
+            @test all(t -> isnothing(@atomic t.node), tracks)
+            @test all(n -> !isnothing(Treebars._track_for(n, other)), (root, a, b))
+            # A callback may have read its parent's old track before stop.
+            late = initialize_progress!(:state)
+            Treebars._tracked_append(first(tracks), late)
+            @test isnothing(Treebars._track_for(late, m))
+            @test isempty(m.ops) && isempty(m.dirty)
+            @test isempty(m.unwatch)
+        finally
+            close(m)
+            # Keep the second observer's cycle reachable for its own close.
+            add_child!(root, a)
+            close(other)
+        end
+    end
+end
+
+@testitem "opposite cyclic edge removals complete before and during mirror shutdown" tags=[:unit, :mirror, :observation_cleanup] begin
+    # A subprocess can report a lock regression and exit without hanging the
+    # test runner on the two intentionally blocked tasks or cleanup.
+    program = raw"""
+        using Treebars
+        root = initialize_progress!(:state)
+        a = initialize_progress!(root)
+        b = initialize_progress!(a)
+        add_child!(b, a)
+        m = mirror_progress(_ -> nothing, root; interval=60)
+        go = Base.Event()
+        ready = Channel{Nothing}(2)
+        tasks = [@async(lock(parent.children.lock) do
+            put!(ready, nothing)
+            wait(go)
+            pop!(parent.children, child)
+        end) for (parent, child) in ((a, b), (b, a))]
+        take!(ready); take!(ready)
+        stopping = ARGS[1] == "stopping"
+        if stopping
+            lock(root.children.lock)
+            stopper = @async lock(() -> Treebars._stop!(m), m.lock)
+            yield()
+            @assert !isopen(m)
+        end
+        notify(go)
+        for _ in 1:10
+            yield()
+        end
+        all(istaskdone, tasks) || exit(1)
+        foreach(fetch, tasks)
+        if stopping
+            unlock(root.children.lock)
+            wait(stopper)
+        else
+            close(m)
+        end
+        @assert all(n -> isnothing(Treebars._track_for(n, m)), (root, a, b))
+        @assert isempty(m.unwatch)
+    """
+    for mode in ("live", "stopping")
+        cmd = `$(Base.julia_cmd()) --startup-file=no --compiled-modules=no --compile=min --project=$(dirname(Base.active_project())) -e $program $mode`
+        @test success(cmd)
+    end
+end
