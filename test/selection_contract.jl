@@ -31,10 +31,11 @@ using Test
         end
         """)
         project = dirname(Base.active_project())
+        load_path = join(("@", "@stdlib"), Sys.iswindows() ? ';' : ':')
         function invoke(args...; entry="select.jl")
             output = IOBuffer()
             cmd = `$(Base.julia_cmd()) --startup-file=no --project=$project $(joinpath(root, "test", entry)) $args`
-            result = run(pipeline(ignorestatus(addenv(cmd, "JULIA_LOAD_PATH" => "@:@stdlib")),
+            result = run(pipeline(ignorestatus(addenv(cmd, "JULIA_LOAD_PATH" => load_path)),
                 stdout=output, stderr=output))
             result.exitcode, String(take!(output))
         end
