@@ -9,6 +9,7 @@ import {
   NolebaseEnhancedReadabilitiesScreenMenu, 
 } from '@nolebase/vitepress-plugin-enhanced-readabilities/client'
 
+import VersionPicker from '@/VersionPicker.vue'
 import VegaFigure from '@/VegaFigure.vue'
 
 import { enhanceAppWithTabs } from 'vitepress-plugin-tabs/client'
@@ -31,6 +32,7 @@ export const Theme: ThemeConfig = {
   enhanceApp({ app, router, siteData }) {
     enhanceAppWithTabs(app);
     app.component('VegaFigure', VegaFigure);
+    app.component('VersionPicker', VersionPicker);
   }
 }
 export default Theme

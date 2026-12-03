@@ -262,6 +262,7 @@ function snapshot_progress(node::ProgressNode, path::AbstractString;
             _register!(s)
         catch
             _unregister!(s)
+            rm(s.tmp; force=true)
             rethrow()
         end
     end

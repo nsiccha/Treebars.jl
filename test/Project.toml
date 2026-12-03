@@ -1,17 +1,8 @@
-# Test-only environment (the modern layout). Unregistered deps resolve via
-# `Pkg.develop`, NEVER [sources]: Julia 1.10 ignores [sources] in the test
-# sandbox entirely (gen_target_project drops them; the temp resolve trips
-# "expected package X to be registered"), so [sources] entries here would be
-# dead weight locally and a 1.12+ conflict risk. Instead:
-#   julia --project=test -e 'using Pkg; Pkg.develop([PackageSpec(path=pwd()),
-#     PackageSpec(path="<DynamicObjects.jl>"), PackageSpec(path="<HTMX.jl>"),
-#     PackageSpec(path="<HTMXObjects.jl>")]); Pkg.instantiate()'
-# then `Pkg.test()` (or `julia --project=test -e 'include("test/runtests.jl")'`).
-# CI (test.yml) develops GitHub checkouts at exactly these validated SHAs:
-#   DynamicObjects.jl pre-inference  463b82aebc0aff443e9894ea6cec6413c3707ce5
-#   HTMX.jl dev                      d52ce5be0f42e3c375370c85499ba5c395f781a8
-#   HTMXObjects.jl devibe            008509ef908d255d9b73eebfceb4bd70bbe6f10c
+# Test dependencies are provisioned together by CI on Julia 1.10, which
+# does not consume [sources]. Keep these public source pins in sync with
+# .github/workflows/test.yml.
 [deps]
+PrecompileTools = "aea7be01-6a6a-4083-8856-8a6e6704d82a"
 Dates = "ade2ca70-3891-5945-98fb-dc099432e06a"
 DynamicObjects = "23d02862-63fe-4c6e-8fdb-1d52cbbd39d5"
 HTMX = "27f3e1ef-6ef8-44dc-9e9a-2fb23ed44e83"
@@ -27,8 +18,27 @@ TestItemRunner = "f8b46487-2199-4994-9208-9a1283c18c0a"
 Treebars = "e1e568c4-3a56-40a4-95fa-9b9c6c16fccb"
 
 [compat]
-HTTP = "1"
+HTTP = "1, 2"
 JSON = "1"
 Term = "2"
 TestItemRunner = "1"
 julia = "1.10"
+
+[sources.PrecompileTools]
+url = "https://github.com/nsiccha/PrecompileTools.jl"
+rev = "e1198b45970f68eb507df5088696ce49684c7eff"
+
+[sources.DynamicObjects]
+url = "https://github.com/nsiccha/DynamicObjects.jl"
+rev = "b2a328366212457da8826620274e80edece2aac8"
+
+[sources.HTMX]
+url = "https://github.com/nsiccha/HTMX.jl"
+rev = "a8a5076fa4f9328f8146c647c927d8a725155204"
+
+[sources.HTMXObjects]
+url = "https://github.com/nsiccha/HTMXObjects.jl"
+rev = "77eea594c26780c804c9fcdb558bf88d31ad2820"
+
+[sources.Treebars]
+path = ".."

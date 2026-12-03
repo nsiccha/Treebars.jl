@@ -5,20 +5,28 @@ using HTTP, Sockets, Treebars, HTMXObjects
 export capture_stream
 
 function capture_stream(run; disconnect=false, on_frame=frame -> nothing)
-    # HTTP 1.x accepts a pre-bound listener; no guessed or raced test port.
-    socket = Sockets.listen(ip"127.0.0.1", 0)
-    port = last(Sockets.getsockname(socket))
     outcome = Channel{Any}(1)
-    server = HTTP.WebSockets.listen!("127.0.0.1", port; server=socket) do ws
+    handler = function (ws)
         try
             put!(outcome, (:ok, run(ws)))
         catch err
             put!(outcome, (:error, err))
         end
     end
+    # Each HTTP major binds its own free port without a close/rebind race.
+    socket = nothing
+    server, address = if isdefined(HTTP.WebSockets, :server_addr)
+        server = HTTP.WebSockets.listen!(handler, "127.0.0.1", 0)
+        server, HTTP.WebSockets.server_addr(server)
+    else
+        socket = Sockets.listen(ip"127.0.0.1", 0)
+        port = last(Sockets.getsockname(socket))
+        server = HTTP.WebSockets.listen!(handler, "127.0.0.1", port; server=socket)
+        server, "127.0.0.1:$port"
+    end
     frames = String[]
     try
-        HTTP.WebSockets.open("ws://127.0.0.1:$port/feed"; proxy=nothing) do ws
+        HTTP.WebSockets.open("ws://$address/feed"; proxy=nothing) do ws
             for frame in ws
                 push!(frames, String(frame))
                 on_frame(last(frames))
@@ -30,7 +38,7 @@ function capture_stream(run; disconnect=false, on_frame=frame -> nothing)
         frames, take!(outcome)
     finally
         close(server)
-        isopen(socket) && close(socket)
+        socket === nothing || !isopen(socket) || close(socket)
     end
 end
 end

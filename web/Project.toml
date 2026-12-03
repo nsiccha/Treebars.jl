@@ -3,6 +3,7 @@ uuid = "95eded0e-6679-16e5-ddf4-c38a7aa636aa"
 version = "0.1.0"
 
 [deps]
+PrecompileTools = "aea7be01-6a6a-4083-8856-8a6e6704d82a"
 Dates = "ade2ca70-3891-5945-98fb-dc099432e06a"
 DynamicObjects = "23d02862-63fe-4c6e-8fdb-1d52cbbd39d5"
 HTMX = "27f3e1ef-6ef8-44dc-9e9a-2fb23ed44e83"
@@ -13,4 +14,22 @@ Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
 Term = "22787eb5-b846-44ae-b979-8e399b8463ab"
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 Treebars = "e1e568c4-3a56-40a4-95fa-9b9c6c16fccb"
-WarmupHMC = "60658175-6863-4866-a322-ab51a11c0cfe"
+
+[sources.PrecompileTools]
+url = "https://github.com/nsiccha/PrecompileTools.jl"
+rev = "e1198b45970f68eb507df5088696ce49684c7eff"
+
+[sources.DynamicObjects]
+url = "https://github.com/nsiccha/DynamicObjects.jl"
+rev = "b2a328366212457da8826620274e80edece2aac8"
+
+[sources.HTMX]
+url = "https://github.com/nsiccha/HTMX.jl"
+rev = "a8a5076fa4f9328f8146c647c927d8a725155204"
+
+[sources.HTMXObjects]
+url = "https://github.com/nsiccha/HTMXObjects.jl"
+rev = "77eea594c26780c804c9fcdb558bf88d31ad2820"
+
+[sources.Treebars]
+path = ".."

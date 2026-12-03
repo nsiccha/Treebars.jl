@@ -27,7 +27,10 @@ it does not copy another package's theme or widgets.
 
 Run `julia --project=docs docs/instantiate.jl`, then
 `julia --project=docs docs/make.jl`. The setup script fetches the exact public
-commits in `dependencies.toml` into ignored `docs/.deps/`, develops them with
-this checkout in one resolve, and instantiates registered dependencies.
+source pins and registered versions from the committed `Manifest.toml`.
+Treebars itself uses this checkout through the relative parent path.
 CI uses the same commands. No GitHub token is required for dependency reads.
-`Manifest.toml`, `.deps/`, `node_modules/` and `build/` remain untracked.
+Move Julia source pins with the maintained `pin-deps.sh --app Treebars docs`
+tool and commit the resulting project and manifest. The renderer uses the pinned NodeJS
+runtime; install its npm dependencies with `--engine-strict --strict-peer-deps`.
+`package-lock.json`, `node_modules/` and `build/` remain untracked.
