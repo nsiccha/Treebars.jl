@@ -11,6 +11,7 @@ Treebars = "e1e568c4-3a56-40a4-95fa-9b9c6c16fccb"
 
 [compat]
 AlgebraOfVega = "0.2.29"
+Dates = "1.10"
 Documenter = "1"
 DocumenterVitepress = "0.3.14"
 NodeJS = "2.0.2"
