@@ -82,7 +82,11 @@ used here: `with_progress`, `with_prepared_phases`, `with_prepared_progress`,
 Its renderer prints a tree exactly as `render_text` does, which the test
 suite checks, so `bin/treebars` reads either writer's file. The module's
 README shows a complete run and its snapshot. Install it at the commit you
-build against, or put the directory on `sys.path`.
+build against, or put the directory on `sys.path`. When importing directly from
+a Julia package directory, start Python with `-B` (or set
+`PYTHONDONTWRITEBYTECODE=1` before Python starts) to keep bytecode caches out of
+the package source. For an embedded interpreter, set `sys.dont_write_bytecode`
+to `True` before importing the module. See the Python README for the full setup.
 
 ```sh
 pip install "treebars @ git+https://github.com/nsiccha/Treebars.jl@<commit>#subdirectory=python"

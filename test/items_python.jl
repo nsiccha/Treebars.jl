@@ -10,12 +10,32 @@ using TestItemRunner
         for name in ("python3", "python")
             exe = Sys.which(name)
             isnothing(exe) && continue
-            success(`$exe -c "import sys; sys.exit(sys.version_info < (3, 8))"`) && return exe
+            # Tests can load from an installed Julia package: keep its source
+            # tree immutable, including imports made by unittest discovery.
+            cmd = `$exe -B`
+            success(`$cmd -c "import sys; sys.exit(sys.version_info < (3, 8))"`) && return cmd
         end
         nothing
     end
     PYTHON = _treebars_python()
     PYDIR = joinpath(pkgdir(Treebars), "python")
+end
+
+@testitem "Python imports leave package sources unchanged" setup=[TreebarsTestImports, PythonWriter] tags=[:unit, :snapshot, :python] begin
+    if isnothing(PYTHON)
+        @test_skip "no Python 3.8+ on this machine"
+    else
+        mktempdir() do dir
+            source = joinpath(PYDIR, "treebars.py")
+            cp(source, joinpath(dir, "treebars.py"))
+            script = "import sys; sys.path.insert(0, sys.argv[1]); import treebars; print(treebars.__file__)"
+            cmd = addenv(`$PYTHON -c $script $dir`,
+                "PYTHONDONTWRITEBYTECODE" => nothing, "PYTHONPYCACHEPREFIX" => nothing)
+            @test realpath(readchomp(cmd)) == realpath(joinpath(dir, "treebars.py"))
+            @test readdir(dir) == ["treebars.py"]
+            @test read(joinpath(dir, "treebars.py")) == read(source)
+        end
+    end
 end
 
 @testitem "Python snapshot writer: its own test suite passes" setup=[TreebarsTestImports, PythonWriter] tags=[:unit, :snapshot, :python] begin
