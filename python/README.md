@@ -11,14 +11,25 @@ One module, `treebars.py`, standard library only, Python 3.8 or newer.
 
 ## Install
 
-From a Treebars.jl checkout, put this directory on the path:
+From a Treebars.jl checkout or installed Julia package, disable bytecode writes
+before importing from its source directory:
 
 ```python
+import sys
+sys.dont_write_bytecode = True
 sys.path.insert(0, "<Treebars.jl>/python")
 import treebars as tb
 ```
 
-or install it with pip at the Treebars.jl commit you want:
+This setting applies to subsequent imports in the Python process. A launcher
+can instead use `python3 -B script.py` or set `PYTHONDONTWRITEBYTECODE=1` before
+starting Python (or Julia when embedding Python). Python normally writes
+`__pycache__` beside imported modules; that changes a Julia depot package's
+source-tree hash even when every source file is unchanged. The setting must
+precede the import: putting it inside `treebars.py` is too late for that module.
+
+Alternatively, install into a Python environment with pip at the Treebars.jl
+commit you want; imports then use the environment's copy:
 
 ```sh
 pip install "treebars @ git+https://github.com/nsiccha/Treebars.jl@<commit>#subdirectory=python"
@@ -106,6 +117,6 @@ cross-process mirror. Use Treebars.jl for those.
 
 ## Tests
 
-`python3 -m unittest discover -s python` runs the module's tests. Treebars.jl's
+`python3 -B -m unittest discover -s python` runs the module's tests. Treebars.jl's
 test suite runs them too (`test/items_python.jl`), and checks that this module
 renders a tree exactly as `render_text` does.

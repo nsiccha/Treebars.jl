@@ -1,4 +1,4 @@
-"""Tests for the Python snapshot writer: ``python3 -m unittest discover -s python``.
+"""Tests for the Python snapshot writer: ``python3 -B -m unittest discover -s python``.
 
 The Julia test item ``test/items_python.jl`` runs this suite and also checks
 that the Python renderer prints exactly what ``Treebars.render_text`` prints.
