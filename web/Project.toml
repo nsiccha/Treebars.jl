@@ -33,3 +33,6 @@ rev = "77eea594c26780c804c9fcdb558bf88d31ad2820"
 
 [sources.Treebars]
 path = ".."
+
+[compat]
+Dates = "<0.0.1, 1"
