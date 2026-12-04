@@ -45,7 +45,7 @@ import{Nt as e,_t as t,ht as n,kt as r,mt as i,n as a}from"./chunks/framework.C-
 <span class="line"><span style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;">Exports: [:A =&gt; 4.0]</span></span>
 <span class="line"><span style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;">✓ Sample batch [0.2s]</span></span>
 <span class="line"><span style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;">└─ ✓ Samples (3/3) [0.2s]</span></span>
-<span class="line"><span style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;">   ├─ ✓ — A [0.2s]</span></span>
+<span class="line"><span style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;">   ├─ ✓ — A [0.1s]</span></span>
 <span class="line"><span style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;">   │  ├─ ✓ Validate [0s]</span></span>
 <span class="line"><span style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;">   │  ├─ ✓ Summarize [0s]</span></span>
 <span class="line"><span style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;">   │  └─ ✓ Export [0s]</span></span>
@@ -86,5 +86,5 @@ import{Nt as e,_t as t,ht as n,kt as r,mt as i,n as a}from"./chunks/framework.C-
 <span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF;">println</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8;">(</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF;">&quot;Input: literals in this page; no external data or fit cache&quot;</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8;">)</span></span></code></pre></div><div class="language-" dir="ltr"><button title="Copy code" data-copied="Copied" class="copy"></button><span class="lang"></span><pre class="shiki shiki-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e;" tabindex="0" dir="ltr"><code><span class="line"><span style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;">Julia: 1.10.14</span></span>
 <span class="line"><span style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;">Treebars: 0.1.12</span></span>
 <span class="line"><span style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;">AlgebraOfVega: 0.2.99</span></span>
-<span class="line"><span style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;">Source revision: 1e52b7845eb8033697e6a3884210ceba47ddc5c2</span></span>
+<span class="line"><span style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;">Source revision: e5f8570a8413bf32ae3446c969c7b1c40b3e0cf2</span></span>
 <span class="line"><span style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;">Input: literals in this page; no external data or fit cache</span></span></code></pre></div></details>`,10)])}var l=a(s,[[`render`,c]]);export{o as __pageData,l as default};
