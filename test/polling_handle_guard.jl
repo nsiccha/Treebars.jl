@@ -324,7 +324,9 @@ check("badge script mirrors status and terminalizes the badge", () -> begin
     occursin("htmx:beforeRequest", js) || error("pause request-cancel listener missing")
     occursin("p.dataset.paused === '1'", js) || error("pause predicate missing")
     occursin("▶", js) && occursin("❚❚", js) || error("pause/play glyphs missing from mirror")
-    occursin("'Paused'", js) && occursin("'Polling'", js) || error("status words missing from mirror")
+    # The script's English table is the server's (`_EN_CLIENT_TEXTS_JSON`).
+    occursin("\"paused\":\"Paused\"", js) && occursin("\"polling\":\"Polling\"", js) ||
+        error("status words missing from mirror")
 end)
 
 # --- 12. Failure response keeps the error article first inside terminal content ---

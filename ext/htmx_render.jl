@@ -1,13 +1,3 @@
-# Map a StateProgress's lifecycle into a single status string the client JS can dispatch on.
-function _status_string(sp::StateProgress)
-    is_pending(sp) && return "pending"
-    is_running(sp) && return "running"
-    is_failed(sp) && return "failed"
-    is_skipped(sp) && return "skipped"
-    is_reused(sp) && return "reused"
-    "finished"
-end
-
 # Capture mutable state under its lock, then build HTML after releasing it.
 # Duration and ETA share one clock reading and are reused in text and attrs.
 struct _RenderState

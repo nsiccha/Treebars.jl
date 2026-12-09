@@ -8,8 +8,10 @@
 # The same script owns poller Pause/terminalization, the keyed board
 # reconciler (`htmx_render_board`), carrying viewer choices (overview
 # disclosures, WebSocket-frame pill toggles) onto the markup each live update
-# swaps in, and each live region's freshness: how old its shown state is, and
-# whether its connection is lost.
+# swaps in, each live region's freshness (how old its shown state is, and
+# whether its connection is lost), and `window.treebarRender`, which draws a
+# client snapshot (`_client_snapshot`) as the WebSocket frame `htmx_ws_render`
+# writes for the same tree, for a page with no Julia at run time.
 htmx_treebar_script() = h.script(Raw("""
 (function(){
     // Band-based formatter mirroring the server-side short_duration: sub-100ms
@@ -20,16 +22,12 @@ htmx_treebar_script() = h.script(Raw("""
     // below 1min, per-second up to 1h, per-minute up to 1d, per-hour beyond) so
     // the rendered string changes at most once per step and length stays stable
     // within a band.
-    // The words this script writes, in English. A live region (poller
-    // wrapper, WebSocket frame, board) or a standalone tree rendered in
-    // another language carries its own in `data-treebar-texts` (the server's
-    // `treebar_texts`), and the nearest one wins.
-    var EN = {running: '{elapsed} so far', eta: 'ETA ~{eta}', polling: 'Polling', paused: 'Paused',
-        pause: 'Pause live updates', resume: 'Resume live updates', stale: 'Updated {age} ago',
-        updated: 'updated {age} ago', connection_lost: 'Connection lost',
-        updates_failing: 'Updates failing ({why})', retrying: 'retrying', ended: 'ended ({elapsed})',
-        board_pause: 'Pause', board_resume: 'Resume', unit_ms: 'ms', unit_s: 's', unit_min: 'm',
-        unit_h: 'h', unit_d: 'd', unit_space: '', decimal: '.'};
+    // The words this script writes, in English: the server's own English
+    // table (`_CLIENT_TEXTS` of `treebar_texts(:en)`), written in here so the
+    // two cannot differ. A live region (poller wrapper, WebSocket frame,
+    // board) or a standalone tree rendered in another language carries its
+    // own in `data-treebar-texts`, and the nearest one wins.
+    var EN = $(_EN_CLIENT_TEXTS_JSON);
     var parsedTexts = {};
     function textsOf(el){
         var src = el.closest('[data-treebar-texts]') || (el.querySelector && el.querySelector('[data-treebar-texts]'));
@@ -800,6 +798,162 @@ htmx_treebar_script() = h.script(Raw("""
             if (b && b.dataset.paused === '1') evt.preventDefault();
         }
     });
+    // --- Client snapshots (treebarRender) ----------------------------------
+    // A page with no Julia at run time (a static page whose Web Worker
+    // reports progress) draws a progress tree from a plain snapshot:
+    //   {description, N, i, message, status, elapsed_ms, interrupt,
+    //    annotation, children: [the same shape, in display order]}
+    // with status one of pending, running, finished, failed, skipped and
+    // reused (the keys are documented on `_client_snapshot`, its Julia
+    // definition). The markup is the WebSocket frame htmx_ws_render writes
+    // for the same tree, byte for byte, so the styles, the pills and this
+    // ticker treat it as a pushed frame. Treebars' tests render one set of
+    // trees both ways and compare the bytes: a change to the server's
+    // markup (htmx_render.jl) changes this renderer in the same commit. The
+    // words, the pill handler and the pill defaults are the server's own,
+    // written in here.
+    var PILL_ONCLICK = $(JSON.json(_pill_onclick("{key}")));
+    var PILL_DEFAULTS = $(JSON.json([[replace(string(k), '_' => '-'), v] for (k, v) in pairs(_PILL_DEFAULTS)]));
+    var PILLS = [['pending', 'showPending'], ['finished', 'showFinished'], ['reused', 'showReused'],
+        ['skipped', 'showSkipped'], ['failed', 'showFailed']];
+    var STATUSES = ['pending', 'running', 'finished', 'failed', 'skipped', 'reused'];
+    var ENDED = ['finished', 'failed', 'skipped', 'reused'];
+    var ESCAPES = {'&': '&amp;', '"': '&quot;', "'": '&#39;', '<': '&lt;', '>': '&gt;'};
+    function esc(s){ return String(s).replace(/[&"'<>]/g, function(c){ return ESCAPES[c]; }); }
+    // English durations are short_duration's ("0s", "13.9s", "1h",
+    // "2 days 3h"); other units take fmt's bands, as the server's
+    // _duration_text does.
+    var PERIODS = [[604800000, 'week'], [86400000, 'day'], [3600000, 'h'], [60000, 'm'], [1000, 's'], [1, 'ms']];
+    var UNIT_KEYS = ['unit_ms', 'unit_s', 'unit_min', 'unit_h', 'unit_d', 'unit_space', 'decimal'];
+    function tenths(ms){ return String(Math.floor(ms / 100) / 10) + 's'; }
+    function shortDuration(ms){
+        if (ms === 0) return '0s';
+        if (ms < 60000) return ms < 100 ? ms + 'ms' : tenths(ms);
+        var parts = [], rest = ms;
+        PERIODS.forEach(function(p){
+            var v = Math.floor(rest / p[0]);
+            rest -= v * p[0];
+            if (!v) return;
+            parts.push(p[1] === 'week' || p[1] === 'day' ? v + ' ' + p[1] + (v === 1 ? '' : 's') :
+                p[1] === 'ms' ? (v >= 100 ? tenths(v) : v + 'ms') : v + p[1]);
+        });
+        return parts.slice(0, 2).join(' ');
+    }
+    // A negative figure (a clock stepped back) prints as the server prints
+    // it: as is in English, as 0 in other units.
+    function durationText(ms, T){
+        var english = UNIT_KEYS.every(function(k){ return T[k] === EN[k]; });
+        return english ? shortDuration(ms) : fmt(ms, T);
+    }
+    // The server's ETA (_eta), with Julia's round: a half goes to the even
+    // neighbour.
+    function etaMs(s, elapsed){
+        var N = s.N, i = s.i || 0;
+        if (N == null || s.status !== 'running' || i <= 0 || i >= N) return null;
+        var x = elapsed * (N - i) / i, r = Math.round(x);
+        return r - x === 0.5 && r % 2 !== 0 ? r - 1 : r;
+    }
+    function text(v){ return v == null ? '' : String(v); }
+    function durationSpan(s, T){
+        var st = s.status, ms = Math.floor(s.elapsed_ms || 0), eta = null, words;
+        var elapsed = durationText(ms, T);
+        if (st === 'pending') words = T.pending;
+        else if (st === 'skipped') words = T.skipped;
+        else if (st === 'reused') words = s.elapsed_ms == null ? T.reused : fill(T.reused_after, {elapsed: elapsed});
+        else if (st === 'running'){
+            words = fill(T.running, {elapsed: elapsed});
+            eta = etaMs(s, ms);
+            if (eta !== null) words += ' · ' + fill(T.eta, {eta: durationText(eta, T)});
+        } else words = fill(st === 'failed' ? T.failed : T.done, {elapsed: elapsed});
+        var attrs = ' data-treebar-status="' + st + '"';
+        if (st !== 'pending') attrs += ' data-elapsed-ms="' + ms + '"' + (eta === null ? '' : ' data-eta-ms="' + eta + '"');
+        return '<span class="treebar-duration"' + attrs + '>' + esc(' — ' + words) + '</span>';
+    }
+    function nodeHTML(s, T){
+        var st = s.status;
+        if (STATUSES.indexOf(st) < 0) throw new Error('treebarRender: a node\\'s status must be one of ' +
+            STATUSES.join(', ') + '; got ' + JSON.stringify(st));
+        var kids = s.children == null ? '' : childrenHTML(s, T);
+        var dur = durationSpan(s, T);
+        var intr = s.interrupt ? '<span class="treebar-interrupt">' + esc(T.interrupt) + '</span>' : '';
+        var desc = text(s.description), msg = text(s.message);
+        var open = '<div class="treebar-node' + (st === 'pending' || st === 'skipped' || st === 'reused' ? ' treebar-' + st : '') + '">';
+        if (s.N != null){
+            var i = s.i || 0;
+            return open + '<div class="treebar-header"><span class="treebar-description">' + esc(desc + ':') +
+                '</span><span class="treebar-count">' + esc(i + ' / ' + s.N) + '</span>' +
+                (msg ? '<span class="treebar-message">' + esc(msg) + '</span>' : '') + dur + intr +
+                '</div><progress value="' + esc(i) + '" max="' + esc(s.N) + '" class="treebar-progress"></progress>' +
+                kids + '</div>';
+        }
+        if (msg) return open + '<div class="treebar-header">' + esc(desc ? desc + ' ' + msg : msg) +
+            (s.annotation ? '' : dur) + intr + '</div>' + kids + '</div>';
+        return open + (desc ? '<div class="treebar-header">' + esc(desc) + dur + intr + '</div>' : '') + kids + '</div>';
+    }
+    function childrenHTML(s, T){
+        var kids = s.children;
+        if (!kids.length){
+            if (ENDED.indexOf(s.status) >= 0) return '';
+            if (text(s.message)) return '<div><span class="u-text-muted">' + esc(s.message) + '</span><span aria-busy="true"> </span></div>';
+            return '<p class="u-text-muted" aria-busy="true">' + esc(T.starting) + '</p>';
+        }
+        var pills = '';
+        PILLS.forEach(function(p){
+            var n = kids.filter(function(c){ return c.status === p[0]; }).length;
+            if (n > 0) pills += '<span class="treebar-pill treebar-pill-' + p[0] + '" onclick="' +
+                esc(fill(PILL_ONCLICK, {key: p[1]})) + '">' + esc(fill(T['pill_' + p[0]], {n: n})) + '</span>';
+        });
+        var out = '<div class="treebar-children">' + (pills ? '<div class="treebar-pills">' + pills + '</div>' : '');
+        kids.forEach(function(c){
+            var inner = nodeHTML(c, T);
+            out += c.status === 'running' ? inner : '<div class="treebar-child-' + c.status + '">' + inner + '</div>';
+        });
+        return out + '</div>';
+    }
+    // The frame htmx_ws_render writes: `textsJSON` (a treebar_texts JSON
+    // object, or nothing for English) picks the words and is carried on it.
+    function frameHTML(s, id, textsJSON){
+        var T = textsJSON ? Object.assign({}, EN, JSON.parse(textsJSON)) : EN;
+        var attrs = (id == null ? '' : ' id="' + esc(id) + '"') + ' class="treebar-ws-frame"';
+        PILL_DEFAULTS.forEach(function(a){ attrs += ' ' + a[0] + '="' + esc(a[1]) + '"'; });
+        if (textsJSON) attrs += ' data-treebar-texts="' + esc(textsJSON) + '"';
+        return '<div' + attrs + '><span class="treebar-freshness" hidden="true"></span>' + nodeHTML(s, T) + '</div>';
+    }
+    window.__tbRenderHTML = frameHTML;
+    // window.treebarRender(target, snapshot[, options]) draws `snapshot` in
+    // `target` (an element or its id) and returns the frame. The first call
+    // puts a frame in the target, or adopts the one already there, which a
+    // page's Julia build may render with htmx_ws_render (its words then
+    // follow that frame's language). Every later call keeps the frame and
+    // replaces only the tree inside it, as a poll replaces a poller's inner:
+    // the viewer's pill toggles stay, and each running clock re-anchors from
+    // its fresh elapsed time and ticks on between calls. `options` apply when
+    // the call creates the frame: `id`, and `texts` (words keyed as in
+    // treebar_texts; English otherwise).
+    window.treebarRender = function(target, snapshot, options){
+        var el = typeof target === 'string' ? document.getElementById(target) : target;
+        if (!el || el.nodeType !== 1) throw new Error('treebarRender: no element ' + JSON.stringify(String(target)));
+        var frame = el.classList.contains('treebar-ws-frame') ? el : el.querySelector(':scope > .treebar-ws-frame');
+        var tpl = document.createElement('template');
+        if (!frame){
+            options = options || {};
+            tpl.innerHTML = frameHTML(snapshot, options.id, options.texts ? JSON.stringify(options.texts) : null);
+            frame = tpl.content.firstChild;
+            el.replaceChildren(frame);
+        } else {
+            tpl.innerHTML = nodeHTML(snapshot, textsOf(frame));
+            var keep = frame.querySelector(':scope > .treebar-freshness');
+            var nodes = Array.prototype.slice.call(tpl.content.childNodes);
+            if (keep) nodes.unshift(keep);
+            frame.replaceChildren.apply(frame, nodes);
+        }
+        // Inserted through DOM APIs, not a swap: track the new clocks now
+        // (the observer backstops the same insertions).
+        collect(frame);
+        reanchorAll();
+        tickAll();
+        return frame;
+    };
     function start(){
         // The ONE full-document pass: seeds both live sets. Everything
         // after this is incremental (scoped swap refresh + observer).

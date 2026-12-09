@@ -521,6 +521,18 @@ entered before being marked reused. `false` for backends without the concept
 """
 is_reused(s::StateProgress) = !isnothing(s.finalized_at) && s.reused && !s.failed
 
+# A node's lifecycle as the one word the browser side dispatches on: the
+# HTML renderer's `data-treebar-status` and a client snapshot's `status`
+# (`_client_snapshot`). Read under the node's lock.
+function _status_string(sp::StateProgress)
+    is_pending(sp) && return "pending"
+    is_running(sp) && return "running"
+    is_failed(sp) && return "failed"
+    is_skipped(sp) && return "skipped"
+    is_reused(sp) && return "reused"
+    "finished"
+end
+
 """
     duration(s)
 
