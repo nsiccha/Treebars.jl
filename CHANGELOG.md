@@ -11,6 +11,19 @@ floor, for example `[compat] Treebars = "0.1.1"`, so an environment that pins
 an older Treebars commit is refused when it resolves instead of failing at run
 time. Changes before 0.1.1 are recorded in the git history only.
 
+## 0.1.13
+
+- Add `window.treebarRender(target, snapshot)` to `htmx_treebar_script()`. A
+  page with no Julia at run time, such as a static page whose Web Worker does
+  the work, draws a progress tree from a plain snapshot. The markup equals the
+  frame `htmx_ws_render` writes, so styles, pill toggles, ticking clocks and
+  translated words work unchanged. The snapshot keys are documented on
+  `htmx_treebar_script`.
+- The `data-treebar-texts` attribute of a tree in a language other than
+  English now also carries the words a tree is drawn with (states, pills,
+  "Starting..."). A tree whose texts differ from English only in those words
+  now carries the attribute.
+
 ## 0.1.12
 
 - Add phases to explicitly instrumented eager comprehension element blocks.

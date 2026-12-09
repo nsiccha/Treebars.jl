@@ -22,6 +22,20 @@ htmx_ws_render
 htmx_ws_progress
 ```
 
+## Pages without a Julia server
+
+A static page, such as one whose Web Worker does the work, has no server to
+render HTML. Its build writes [`htmx_treebar_styles`](@ref) and
+[`htmx_treebar_script`](@ref) into the page once. The page then calls
+`treebarRender` with a plain snapshot of the tree whenever the worker reports
+progress. The tree is drawn as the frame [`htmx_ws_render`](@ref) writes, so
+pills, ticking clocks and translated words work as they do on a WebSocket
+page. The snapshot's keys are listed under [`htmx_treebar_script`](@ref).
+
+HTMXObjects loads Treebars' script on its own only on pages that show a poller
+or a board. A page that draws trees only with `treebarRender` includes
+`htmx_treebar_script()` itself.
+
 ## Job boards
 
 ```@docs

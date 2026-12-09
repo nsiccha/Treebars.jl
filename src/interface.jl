@@ -251,6 +251,40 @@ The script advances running clocks between server updates and stops the
 transport when a poller receives a completed result. It reconciles boards by
 key and retains pill and disclosure choices across updates. Without it,
 server-rendered fragments do not provide these client behaviors.
+
+The script also draws progress trees on a page with no Julia at run time,
+such as a static page whose Web Worker reports progress. Call
+`window.treebarRender(target, snapshot[, options])` in the page with a plain
+snapshot of the tree:
+
+```js
+treebarRender('progress', {description: 'Fit', status: 'running', elapsed_ms: 8300,
+    N: 4, i: 1, children: [{description: 'Warm-up', status: 'finished', elapsed_ms: 1200}]});
+```
+
+Each node of the snapshot has these keys:
+
+- `status`: one of `pending`, `running`, `finished`, `failed`, `skipped` or
+  `reused`. Any other value is refused with an error.
+- `description`, `message`: the label, and the running message after it.
+- `N`, `i`: a determinate node's total and position. A node without `N` shows
+  no bar.
+- `elapsed_ms`: the node's elapsed time. Leave it out while the node is
+  pending, and on a reused node that never started, which then shows "reused".
+- `interrupt`: `true` while an interrupt request is pending.
+- `annotation`: `true` on a label line, which shows no duration.
+- `children`: the children to show, in order. Leave it out when the node has
+  none. An empty list shows "Starting..." (or the node's message) until the
+  node ends.
+
+The first call puts a frame in `target` (an element or its id), or adopts the
+frame [`htmx_ws_render`](@ref) wrote there. The markup is that frame's, so the
+styles, pills and clocks work as they do for a WebSocket frame. Every later
+call replaces only the tree inside the frame. The viewer's pill choices stay,
+and running clocks advance between calls. A call that creates the frame reads
+`options.id` and `options.texts` (words keyed as in [`treebar_texts`](@ref);
+English otherwise). An adopted frame keeps its own language. The call returns
+the frame. Phase overviews are not drawn.
 """
 function htmx_treebar_script end
 

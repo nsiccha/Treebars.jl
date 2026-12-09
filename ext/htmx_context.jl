@@ -32,14 +32,17 @@ _page_pause_value(pause) = throw(ArgumentError(string(
 
 # The words `htmx_treebar_script` writes itself — a ticking duration, the
 # badge's status mirror and pause label, the freshness notes, a board item
-# that ended, the board's Pause label, and the duration units — as the JSON
-# object it reads from the nearest `data-treebar-texts`. Each live region
-# (poller wrapper, WebSocket frame, board) and each standalone tree carries
-# it, but only when the words are not the script's own English, so English
-# markup is unchanged.
+# that ended, the board's Pause label, the duration units, and every word of a
+# tree `treebarRender` draws from a client snapshot — as the JSON object it
+# reads from the nearest `data-treebar-texts`. Each live region (poller
+# wrapper, WebSocket frame, board) and each standalone tree carries it, but
+# only when the words are not the script's own English, so English markup is
+# unchanged.
 const _CLIENT_TEXTS = (:running, :eta, :polling, :paused, :pause, :resume, :stale, :updated,
     :connection_lost, :updates_failing, :retrying, :ended, :board_pause, :board_resume,
-    :unit_ms, :unit_s, :unit_min, :unit_h, :unit_d, :unit_space, :decimal)
+    :unit_ms, :unit_s, :unit_min, :unit_h, :unit_d, :unit_space, :decimal,
+    :done, :failed, :pending, :skipped, :reused, :reused_after, :interrupt,
+    :pill_pending, :pill_finished, :pill_reused, :pill_skipped, :pill_failed, :starting)
 
 _client_texts_json(t::TreebarTexts) =
     JSON.json(NamedTuple{_CLIENT_TEXTS}(map(n -> getfield(t, n), _CLIENT_TEXTS)))
