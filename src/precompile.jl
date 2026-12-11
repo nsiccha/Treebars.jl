@@ -20,6 +20,11 @@ function _precompile_tree()
     node
 end
 
+# Treebars' own threads (src/writer_threads.jl) run code compiled before they
+# start: compiling on them can wait for a busy thread 1.
+precompile(_writer_main, (typeof(_SNAPSHOT_WRITER),))
+precompile(_writer_main, (typeof(_MIRROR_SENDER),))
+
 @compile_workload begin
     node = _precompile_tree()
     render_text(node)

@@ -426,6 +426,178 @@ end
     end
 end
 
+@testitem "a step that never yields still sends its mirror's last change to an outside reader" setup=[TreebarsTestImports, MirrorHelpers] tags=[:unit, :mirror] begin
+    let
+    # The run enters a phase, then stays in one step that never yields (a long
+    # native call in real runs). The step starts less than `interval` after the
+    # frame that finished the previous phase, so the changing thread leaves it
+    # for the trailing frame, and nothing changes during the step. Before the
+    # mirror sender thread (todo 0pqvxp3) the trailing frame waited on a
+    # `Timer`, which never fired while thread 1 was busy, so the replica showed
+    # the step as not started until it ended, under every thread layout.
+    # Frames go through a file with plain writes, which need no event loop.
+    dir = mktempdir()
+    frames = joinpath(dir, "frames")
+    go = joinpath(dir, "go")
+    script = """
+    using Treebars, Serialization
+    spin(s) = (t = time(); x = 0.0; while time() - t < s; x += sin(x); end; x)
+    out = open($(repr(frames)), "w")
+    function send(frame)
+        bytes = sprint(serialize, frame)
+        write(out, Int64(sizeof(bytes)), bytes)
+        flush(out)
+    end
+    root = initialize_progress!(:state; description="busy")
+    mirror_progress(send, root; interval=0.5) do
+        @progress root begin
+            @progress "prepare"
+            spin(1.0)
+            @progress "long step"
+            touch($(repr(go)))
+            spin(8.0)
+        end
+    end
+    close(out)
+    println(Threads.nthreads(), " ", Threads.maxthreadid())
+    """
+    out = joinpath(dir, "out")
+    cmd = `$(Base.julia_cmd()) --startup-file=no -t1 --project=$(Base.active_project()) -e $script`
+    proc = run(pipeline(cmd; stdout=out, stderr=joinpath(dir, "err")); wait=false)
+    target = initialize_progress!(:state; description="queued")
+    replica = progress_replica(target)
+    offset = 0
+    buffer = UInt8[]
+    # Applies every complete frame written so far.
+    function apply_new!()
+        isfile(frames) || return
+        open(frames) do io
+            seek(io, offset)
+            bytes = read(io)
+            offset += length(bytes)
+            append!(buffer, bytes)
+        end
+        while length(buffer) >= 8
+            n = only(reinterpret(Int64, buffer[1:8]))
+            length(buffer) >= 8 + n || break
+            @test apply_frame!(replica, deserialize(IOBuffer(buffer[9:8+n])))
+            deleteat!(buffer, 1:8+n)
+        end
+    end
+    try
+        t0 = time()
+        while !isfile(go) && process_running(proc) && time() - t0 < 300
+            sleep(0.05)
+        end
+        @test isfile(go)
+        # Within a few intervals of the step starting, it shows as running,
+        # while the step still runs.
+        t1 = time()
+        apply_new!()
+        while !occursin("▶ long step", render_text(target)) && time() - t1 < 6
+            sleep(0.05)
+            apply_new!()
+        end
+        @test occursin("▶ long step", render_text(target))
+        @test process_running(proc)
+        @test !replica.final
+    finally
+        wait(proc)
+    end
+    @test success(proc)
+    apply_new!()
+    @test replica.final
+    @test occursin("✓ long step", render_text(target))
+    # The sender thread is outside Julia's thread pools: one more thread id,
+    # the same number of threads.
+    @test readchomp(out) == "1 2"
+    end # let (restores @testset hard scope)
+end
+
+@testitem "a mirror whose send waits for thread 1 does not hold up snapshot files" setup=[TreebarsTestImports, MirrorHelpers] tags=[:unit, :mirror, :snapshot] begin
+    using Sockets
+    let
+    # A socket write waits for libuv's event loop, which only thread 1 runs, so
+    # the mirror sender thread's write of the step's start cannot finish while
+    # thread 1 is busy. Snapshot files have their own thread, which runs only
+    # Treebars' code, so the snapshot of the same tree stays current meanwhile.
+    server = listen(IPv4(127, 0, 0, 1), 0)
+    port = getsockname(server)[2]
+    dir = mktempdir()
+    path = joinpath(dir, "busy.progress")
+    go = path * ".go"
+    script = """
+    using Treebars, Serialization, Sockets
+    spin(s) = (t = time(); x = 0.0; while time() - t < s; x += sin(x); end; x)
+    sock = connect(ip"127.0.0.1", $port)
+    root = initialize_progress!(:state; description="busy")
+    snapshot_progress(root, $(repr(path)); interval=0.2) do
+        mirror_progress(frame -> serialize(sock, frame), root; interval=0.2) do
+            @progress root begin
+                @progress "prepare"
+                spin(0.5)
+                @progress "long step"
+                touch($(repr(go)))
+                spin(5.0)
+            end
+            # Finished before the final frame, which then carries no running
+            # duration: the exact comparison below needs that.
+            finalize_progress!(root)
+        end
+    end
+    serialize(sock, (:done, render_text(root), Threads.nthreads(), Threads.maxthreadid()))
+    close(sock)
+    """
+    proc = run(pipeline(`$(Base.julia_cmd()) --startup-file=no -t1 --project=$(Base.active_project()) -e $script`;
+        stdout=stderr, stderr=stderr); wait=false)
+    sock = accept(server)
+    target = initialize_progress!(:state; description="queued")
+    replica = progress_replica(target)
+    received = Threads.@spawn begin
+        while true
+            x = deserialize(sock)
+            x isa ProgressFrame || return x
+            apply_frame!(replica, x)
+        end
+    end
+    stamp(text) = parse(Int, match(r"\(unix (\d+)\)", text)[1])
+    try
+        t0 = time()
+        while !isfile(go) && process_running(proc) && time() - t0 < 300
+            sleep(0.05)
+        end
+        @test isfile(go)
+        t1 = time()
+        seen = read(path, String)
+        while !occursin("▶ long step", seen) && time() - t1 < 3
+            sleep(0.05)
+            seen = read(path, String)
+        end
+        @test occursin("▶ long step", seen)
+        later = seen
+        while stamp(later) <= stamp(seen) && time() - t1 < 4.5
+            sleep(0.1)
+            later = read(path, String)
+        end
+        @test stamp(later) > stamp(seen)
+        @test startswith(later, "treebars snapshot · live")
+        @test process_running(proc)
+    finally
+        wait(proc)
+    end
+    @test success(proc)
+    done = fetch(received)
+    close(server)
+    @test done[1] == :done
+    @test replica.final
+    @test render_text(target) == done[2]
+    @test occursin("✓ long step", done[2])
+    # One snapshot writer and one mirror sender: two more thread ids.
+    @test (done[3], done[4]) == (1, 3)
+    @test startswith(read(path, String), "treebars snapshot · final")
+    end # let (restores @testset hard scope)
+end
+
 @testitem "threads changing one tree at once: the frames alone reproduce it" setup=[TreebarsTestImports, MirrorHelpers] tags=[:unit, :mirror] begin
     let
     # Every structure change is recorded inside the children set's lock, so the
