@@ -11,6 +11,23 @@ floor, for example `[compat] Treebars = "0.1.1"`, so an environment that pins
 an older Treebars commit is refused when it resolves instead of failing at run
 time. Changes before 0.1.1 are recorded in the git history only.
 
+## 0.1.14
+
+- Fix: a `snapshot_progress` file now stays current while the run sits in a
+  step that never yields, such as a long native call or a tight loop. Before,
+  the file was not rewritten until the step ended, under every thread layout,
+  and it showed the step as not yet started. Its interval came from a task
+  waiting on a `Timer`, which fires only when thread 1 runs libuv's event
+  loop, and thread 1 holds the main task. Treebars now starts one OS thread of
+  its own with the first snapshot. The thread is outside Julia's thread pools:
+  `Threads.nthreads()` is unchanged and `Threads.maxthreadid()` grows by one.
+  It waits in a GC-safe region, so it never holds up a garbage collection, and
+  it writes due snapshots itself. `-t 1` keeps the interval too, and no
+  interactive thread is needed. During a native call that never reaches a GC
+  safepoint, a write that triggers a collection still waits for that call to
+  return; `treebars show` now names that cause when it reports a snapshot as
+  stale.
+
 ## 0.1.13
 
 - Add `window.treebarRender(target, snapshot)` to `htmx_treebar_script()`. A

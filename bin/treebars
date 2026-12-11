@@ -10,7 +10,8 @@
 # The snapshot's first line names its state (live or final), the process that
 # wrote it and when. A live snapshot that has not been written for much longer
 # than its interval is reported as stale: the run stopped without closing it,
-# or all of its threads are busy in a step that changes nothing in its tree.
+# or a step that never reaches a garbage-collection safepoint (a long native
+# call) holds up a collection that a write started.
 # Staleness is judged by the file's age alone, because the reader may not see
 # the writer's process (another host, another PID namespace).
 set -u
@@ -51,7 +52,7 @@ status() {
             if awk -v a="$age" -v i="$interval" 'BEGIN { exit !(a > 3 * i + 5) }'; then
                 state=stale
                 echo "-- stale · last written $(age_text "$age") ago, expected every ${interval}s:" \
-                    "the run stopped without closing it, or is busy in a step that changes nothing"
+                    "the run stopped without closing it, or a step that blocks garbage collection holds up its writes"
             else
                 state=live
                 echo "-- live · written $(age_text "$age") ago"

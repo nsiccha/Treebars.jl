@@ -9,11 +9,12 @@
 # size follows the tree, not the length of the run.
 #
 # Writes come from two places, at most one per `interval` between them:
-# - a background task, which keeps the file current while nothing changes;
+# - Treebars' snapshot writer thread ("The writer thread" below), which keeps
+#   the file current while nothing changes and while every Julia thread is
+#   busy in a step that never yields;
 # - the thread that changes a node (one is created, starts, ends, counts or
-#   gets a message) once the last write is `interval` old. A run whose threads
-#   are all busy computing never gets to run the background task, and without
-#   this its file would stay at the first write until the run ends.
+#   gets a message) once the last write is `interval` old, so a change shows
+#   at once instead of when the writer thread next wakes.
 # ──────────────────────────────────────────────────────────────────────────────
 
 """
@@ -35,6 +36,9 @@ mutable struct ProgressSnapshot
     const lock::ReentrantLock
     const spin::Threads.SpinLock
     const wake::Base.Event
+    # The logger current where the snapshot was opened: the writer thread logs
+    # a failed write there, as a task spawned at the open would.
+    const logger::Base.CoreLogging.AbstractLogger
     @atomic last_ns::UInt64
     @atomic open::Bool
 end
@@ -192,7 +196,9 @@ function _replace_file(tmp, path)
         err = ccall(:jl_fs_rename, Int32, (Cstring, Cstring), tmp, path)
         err == 0 && return nothing
         attempt == tries && throw(Base.IOError("could not replace $(repr(path)) with $(repr(tmp))", err))
-        sleep(0.02)
+        # `sleep` waits on a `Timer`, which on the writer thread would last
+        # until thread 1 is idle again.
+        _on_snapshot_writer() ? _gc_safe_systemsleep(0.02) : sleep(0.02)
     end
 end
 
@@ -210,6 +216,10 @@ function _write_or_stop(s::ProgressSnapshot, state)
     nothing
 end
 
+# The fallback for a process without the writer thread (it could not start, or
+# a package image is being written): a task per snapshot. Its `Timer` fires
+# only while some thread runs libuv's event loop, which outside a `@threads`
+# region is thread 1 when it is idle, so it keeps the cadence only then.
 function _snapshot_loop(s::ProgressSnapshot)
     while @atomic s.open
         wait_s = (signed((@atomic s.last_ns) + s.interval_ns) - signed(time_ns())) / 1e9
@@ -228,18 +238,230 @@ function _snapshot_loop(s::ProgressSnapshot)
     end
 end
 
+# ──────────────────────────────────────────────────────────────────────────────
+# The writer thread
+#
+# A snapshot matters most while the run sits in one long step that never yields
+# (a native call, a tight loop), usually on thread 1, where the main task runs.
+# A Julia task cannot keep the cadence then: its `Timer` fires only when libuv's
+# event loop runs, which outside a `@threads` region only thread 1 does, and it
+# needs a free thread of its pool, which `-t 1` does not have. Measured with
+# Julia 1.10.12 to 1.13.4 (snag snapshot-frozen-d40bdd22): with thread 1 busy, a
+# `Timer` never fired under any thread layout, `-t auto,1` included, since the
+# main task holds the only interactive thread.
+#
+# So the cadence comes from one OS thread of Treebars' own, started by the first
+# snapshot and kept for the life of the process. Julia adopts it when it first
+# enters Julia code, as `Base.Experimental.make_io_thread` adopts its IO thread
+# on 1.12+. It belongs to no thread pool: the scheduler never gives it other
+# tasks, and `Threads.nthreads()` does not change. It waits on an OS condition
+# variable inside a GC-safe region, so a collection never waits for it (a plain
+# `Libc.systemsleep` there cut a busy run's collections about a hundredfold),
+# and it writes due snapshots itself with the same `trylock` and `_is_due` as a
+# changing thread. Its mutex, condition variable and counters live in
+# `Libc.malloc` memory, not in a Julia object, because it reads them while a
+# collection may be running.
+# ──────────────────────────────────────────────────────────────────────────────
+
+mutable struct _SnapshotWriter
+    @atomic state::Int8 # _WRITER_IDLE, _WRITER_RUNNING or _WRITER_FAILED
+    const start_lock::ReentrantLock
+    mem::Ptr{UInt8} # set once, before `state` becomes _WRITER_RUNNING
+    @atomic task::Union{Nothing,Task} # the thread's task, once it runs
+end
+const _WRITER_IDLE = Int8(0)
+const _WRITER_RUNNING = Int8(1)
+const _WRITER_FAILED = Int8(2)
+const _SNAPSHOT_WRITER = _SnapshotWriter(_WRITER_IDLE, ReentrantLock(), C_NULL, nothing)
+
+# The shared memory: a `uv_mutex_t` and a `uv_cond_t` (each far smaller than
+# 256 bytes on every platform libuv supports), then three counters the mutex
+# guards: signals sent, the signal count the thread had seen when it last
+# started waiting, and whether it is waiting now.
+const _WRITER_SYNC_BYTES = 256
+const _WRITER_BYTES = 2 * _WRITER_SYNC_BYTES + 3 * sizeof(Int64)
+_writer_mutex(mem::Ptr{UInt8}) = Ptr{Cvoid}(mem)
+_writer_cond(mem::Ptr{UInt8}) = Ptr{Cvoid}(mem + _WRITER_SYNC_BYTES)
+_writer_signals(mem::Ptr{UInt8}) = Ptr{Int64}(mem + 2 * _WRITER_SYNC_BYTES)
+_writer_seen(mem::Ptr{UInt8}) = Ptr{Int64}(mem + 2 * _WRITER_SYNC_BYTES + sizeof(Int64))
+_writer_waiting(mem::Ptr{UInt8}) = Ptr{Int64}(mem + 2 * _WRITER_SYNC_BYTES + 2 * sizeof(Int64))
+
+# A snapshot still due after the thread tried to write it is being written by
+# another thread at this moment: look again this much later instead of spinning
+# until that write ends.
+const _WRITER_RETRY_NS = UInt64(10_000_000)
+
+_snapshot_writer_running() = (@atomic _SNAPSHOT_WRITER.state) == _WRITER_RUNNING
+_on_snapshot_writer() = current_task() === (@atomic _SNAPSHOT_WRITER.task)
+
+# A pause for the writer thread: an OS sleep, which neither waits for libuv's
+# event loop, as `sleep` does, nor holds up a collection.
+function _gc_safe_systemsleep(seconds::Float64)
+    gc_state = ccall(:jl_gc_safe_enter, Int8, ())
+    Libc.systemsleep(seconds)
+    ccall(:jl_gc_safe_leave, Cvoid, (Int8,), gc_state)
+    nothing
+end
+
+# The thread's entry point. No exception may leave it: one that leaves a C
+# callback ends the process. If the loop ever fails, snapshots opened later
+# fall back to `_snapshot_loop`, and the open ones are written on changes.
+function _snapshot_writer_main(::Ptr{Cvoid})
+    try
+        @atomic _SNAPSHOT_WRITER.task = current_task()
+        _snapshot_writer_loop(_SNAPSHOT_WRITER.mem)
+    catch err
+        @atomic _SNAPSHOT_WRITER.state = _WRITER_FAILED
+        try
+            @error "Treebars' snapshot writer thread stopped; open snapshot files are now written only when their trees change" exception=(err, catch_backtrace())
+        catch
+        end
+    end
+    nothing
+end
+
+# Starts the writer thread, once per process (after its entry point, which
+# `@cfunction` needs defined). Never while a package image is
+# being written: snapshots opened then fall back to `_snapshot_loop`.
+function _start_snapshot_writer()
+    w = _SNAPSHOT_WRITER
+    (@atomic w.state) == _WRITER_IDLE || return nothing
+    ccall(:jl_generating_output, Cint, ()) == 0 || return nothing
+    @lock w.start_lock begin
+        (@atomic w.state) == _WRITER_IDLE || return nothing
+        err = _launch_snapshot_writer(w)
+        if err == 0
+            @atomic w.state = _WRITER_RUNNING
+        else
+            @atomic w.state = _WRITER_FAILED
+            @warn "Treebars could not start its snapshot writer thread (libuv error $err). Snapshot files fall back to a task that keeps their interval only while thread 1 is idle."
+        end
+    end
+    nothing
+end
+
+function _launch_snapshot_writer(w::_SnapshotWriter)
+    mem = Ptr{UInt8}(Libc.malloc(_WRITER_BYTES))
+    mem == C_NULL && return Int(Base.UV_ENOMEM)
+    for counter in (_writer_signals(mem), _writer_seen(mem), _writer_waiting(mem))
+        unsafe_store!(counter, 0)
+    end
+    err = ccall(:uv_mutex_init, Cint, (Ptr{Cvoid},), _writer_mutex(mem))
+    err == 0 || return Int(err)
+    err = ccall(:uv_cond_init, Cint, (Ptr{Cvoid},), _writer_cond(mem))
+    err == 0 || return Int(err)
+    w.mem = mem
+    # Room for a `uv_thread_t` (a `pthread_t` or a Windows `HANDLE`) to spare.
+    tid = Ref{NTuple{4,UInt64}}()
+    entry = @cfunction(_snapshot_writer_main, Cvoid, (Ptr{Cvoid},))
+    err = ccall(:uv_thread_create, Cint, (Ptr{Cvoid}, Ptr{Cvoid}, Ptr{Cvoid}), tid, entry, C_NULL)
+    err == 0 || return Int(err)
+    ccall(:uv_thread_detach, Cint, (Ptr{Cvoid},), tid)
+    0
+end
+
+function _snapshot_writer_loop(mem::Ptr{UInt8})
+    seen = Int64(0)
+    while true
+        next = typemax(UInt64)
+        for s in @atomic _SNAPSHOTS.open
+            next = min(next, _write_if_due(s))
+        end
+        seen = _writer_wait(mem, seen, next)
+    end
+end
+
+# Writes `s` if it is due, then returns the `time_ns()` reading at which it is
+# next due (`typemax` once it is closed).
+function _write_if_due(s::ProgressSnapshot)
+    (@atomic s.open) || return typemax(UInt64)
+    _is_due(s, time_ns()) && Base.CoreLogging.with_logger(() -> _write_due_snapshot(s), s.logger)
+    next = (@atomic s.last_ns) + s.interval_ns
+    now = time_ns()
+    next > now ? next : now + _WRITER_RETRY_NS
+end
+
+# Waits until `deadline` (a `time_ns()` reading; `typemax` waits for a signal
+# only) or until a signal arrives that `seen` does not count yet, and returns the
+# signal count. The whole wait is one GC-safe region: between the two transitions
+# this touches no Julia object and calls nothing that allocates, and the mutex is
+# released before the thread leaves it, so a thread waiting for the mutex never
+# waits for a collection.
+function _writer_wait(mem::Ptr{UInt8}, seen::Int64, deadline::UInt64)
+    mutex, cond = _writer_mutex(mem), _writer_cond(mem)
+    signals, seenp, waiting = _writer_signals(mem), _writer_seen(mem), _writer_waiting(mem)
+    gc_state = ccall(:jl_gc_safe_enter, Int8, ())
+    ccall(:uv_mutex_lock, Cvoid, (Ptr{Cvoid},), mutex)
+    unsafe_store!(seenp, seen)
+    unsafe_store!(waiting, 1)
+    while unsafe_load(signals) == seen
+        if deadline == typemax(UInt64)
+            ccall(:uv_cond_wait, Cvoid, (Ptr{Cvoid}, Ptr{Cvoid}), cond, mutex)
+        else
+            now = time_ns()
+            now >= deadline && break
+            ccall(:uv_cond_timedwait, Cint, (Ptr{Cvoid}, Ptr{Cvoid}, UInt64), cond, mutex, deadline - now)
+        end
+    end
+    seen = unsafe_load(signals)
+    unsafe_store!(waiting, 0)
+    ccall(:uv_mutex_unlock, Cvoid, (Ptr{Cvoid},), mutex)
+    ccall(:jl_gc_safe_leave, Cvoid, (Int8,), gc_state)
+    seen
+end
+
+# Makes the writer thread look at the open snapshots again: one opened, which
+# may be due before the current wait ends, or one closed.
+function _signal_snapshot_writer()
+    _snapshot_writer_running() || return nothing
+    mem = _SNAPSHOT_WRITER.mem
+    ccall(:uv_mutex_lock, Cvoid, (Ptr{Cvoid},), _writer_mutex(mem))
+    signals = _writer_signals(mem)
+    unsafe_store!(signals, unsafe_load(signals) + 1)
+    ccall(:uv_cond_signal, Cvoid, (Ptr{Cvoid},), _writer_cond(mem))
+    ccall(:uv_mutex_unlock, Cvoid, (Ptr{Cvoid},), _writer_mutex(mem))
+    nothing
+end
+
+# Whether the writer thread is in a wait that began after it had seen every
+# signal sent so far: after the last snapshot closed, that wait has no deadline,
+# so the thread runs no Julia code until another snapshot opens.
+function _snapshot_writer_parked()
+    mem = _SNAPSHOT_WRITER.mem
+    ccall(:uv_mutex_lock, Cvoid, (Ptr{Cvoid},), _writer_mutex(mem))
+    parked = unsafe_load(_writer_waiting(mem)) == 1 &&
+        unsafe_load(_writer_seen(mem)) == unsafe_load(_writer_signals(mem))
+    ccall(:uv_mutex_unlock, Cvoid, (Ptr{Cvoid},), _writer_mutex(mem))
+    parked
+end
+
+# At exit, once every snapshot is closed, wait for the writer thread to park, so
+# that it runs no Julia code while Julia shuts down. Bounded: a write stuck on
+# a hung filesystem does not hold up the exit.
+function _park_snapshot_writer(; timeout=2.0)
+    _snapshot_writer_running() || return nothing
+    _signal_snapshot_writer()
+    t0 = time()
+    while !_snapshot_writer_parked() && time() - t0 < timeout
+        sleep(0.001)
+    end
+    nothing
+end
+
 """
     snapshot_progress(node, path; interval=2, phase_overview=false) -> ProgressSnapshot
     snapshot_progress(f, node, path; interval=2, phase_overview=false)
 
 Keep a text snapshot in `path`, replacing it atomically. The header records
 writer, UTC write time and live/final status; the body is [`render_text`](@ref).
-The first write occurs before returning. A background task and node changes
-trigger later writes, at most once per `interval` seconds.
+The first write occurs before returning. Node changes and Treebars' snapshot
+writer thread trigger later writes, at most once per `interval` seconds.
 
-The interval is not a freshness guarantee: when all threads are busy and
-nothing changes, writing waits for the next change or scheduling opportunity.
-An interactive Julia thread lets the background task run independently.
+The writer thread is one OS thread per process, started by the first snapshot
+and outside Julia's thread pools. It keeps the interval under any thread
+layout, `-t 1` included, while every Julia thread is busy in a step that never
+yields. A native call that never reaches a GC safepoint holds up every garbage
+collection, so a write that triggers one waits until that call returns.
 `close(handle)` writes the final snapshot. Open snapshots close at Julia exit;
 a killed process may leave an old live record. After the first write, I/O
 errors are logged and stop observation without stopping the work.
@@ -254,7 +476,8 @@ function snapshot_progress(node::ProgressNode, path::AbstractString;
     path = abspath(path)
     tmp = joinpath(dirname(path), ".$(basename(path)).$(getpid())-$(Threads.atomic_add!(_SNAPSHOT_IDS, 1)).tmp")
     s = ProgressSnapshot(node, path, tmp, Float64(interval), round(UInt64, interval * 1e9),
-        phase_overview, ReentrantLock(), Threads.SpinLock(), Base.Event(true), time_ns(), true)
+        phase_overview, ReentrantLock(), Threads.SpinLock(), Base.Event(true),
+        Base.CoreLogging.current_logger(), time_ns(), true)
     lock(s.lock) do
         try
             _snapshot_append!(s, node)
@@ -266,7 +489,12 @@ function snapshot_progress(node::ProgressNode, path::AbstractString;
             rethrow()
         end
     end
-    errormonitor(Threads.@spawn :interactive _snapshot_loop(s))
+    _start_snapshot_writer()
+    if _snapshot_writer_running()
+        _signal_snapshot_writer()
+    else
+        errormonitor(Threads.@spawn :interactive _snapshot_loop(s))
+    end
     s
 end
 snapshot_progress(::Nothing, path::AbstractString; kwargs...) = nothing
@@ -288,6 +516,7 @@ function Base.close(s::ProgressSnapshot)
         end
     end
     notify(s.wake)
+    _signal_snapshot_writer()
     nothing
 end
 Base.isopen(s::ProgressSnapshot) = @atomic s.open
@@ -295,4 +524,7 @@ Base.isopen(s::ProgressSnapshot) = @atomic s.open
 Base.show(io::IO, s::ProgressSnapshot) =
     print(io, "ProgressSnapshot(", repr(s.path), isopen(s) ? ", live)" : ", closed)")
 
-_close_open_snapshots() = foreach(close, @atomic _SNAPSHOTS.open)
+function _close_open_snapshots()
+    foreach(close, @atomic _SNAPSHOTS.open)
+    _park_snapshot_writer()
+end
