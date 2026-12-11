@@ -239,6 +239,71 @@ end
     end # let (restores @testset hard scope)
 end
 
+@testitem "a step that never yields keeps its snapshot current for an outside reader" setup=[TreebarsTestImports] tags=[:unit, :snapshot] begin
+    let
+    # The run enters a phase, then stays in one step that never yields (a long
+    # native call in real runs). Nothing in the tree changes during the step
+    # and the process has a single thread, so every write the reader sees comes
+    # from Treebars' writer thread. Before it (snag snapshot-frozen-d40bdd22)
+    # the file stayed at the write that finished the previous phase, showing the
+    # step as not started, under every thread layout.
+    dir = mktempdir()
+    path = joinpath(dir, "busy.progress")
+    go = path * ".go"
+    script = """
+    using Treebars
+    spin(s) = (t = time(); x = 0.0; while time() - t < s; x += sin(x); end; x)
+    root = initialize_progress!(:state; description="busy")
+    snapshot_progress(root, $(repr(path)); interval=0.2) do
+        @progress root begin
+            @progress "prepare"
+            spin(0.5)
+            @progress "long step"
+            touch($(repr(go)))
+            spin(8.0)
+        end
+    end
+    println(Threads.nthreads(), " ", Threads.maxthreadid())
+    """
+    out = joinpath(dir, "out")
+    cmd = `$(Base.julia_cmd()) --startup-file=no -t1 --project=$(Base.active_project()) -e $script`
+    proc = run(pipeline(cmd; stdout=out, stderr=joinpath(dir, "err")); wait=false)
+    stamp(text) = parse(Int, match(r"\(unix (\d+)\)", text)[1])
+    try
+        t0 = time()
+        while !isfile(go) && process_running(proc) && time() - t0 < 300
+            sleep(0.05)
+        end
+        @test isfile(go)
+        # Within a few intervals of the step starting, it shows as running...
+        t1 = time()
+        seen = read(path, String)
+        while !occursin("▶ long step", seen) && time() - t1 < 6
+            sleep(0.05)
+            seen = read(path, String)
+        end
+        @test occursin("▶ long step", seen)
+        @test startswith(seen, "treebars snapshot · live")
+        # ...and is written again while the step still runs.
+        later = seen
+        while stamp(later) <= stamp(seen) && time() - t1 < 7.5
+            sleep(0.1)
+            later = read(path, String)
+        end
+        @test stamp(later) > stamp(seen)
+        @test startswith(later, "treebars snapshot · live")
+        @test occursin("▶ long step", later)
+    finally
+        wait(proc)
+    end
+    @test success(proc)
+    @test startswith(read(path, String), "treebars snapshot · final")
+    # The writer thread is outside Julia's thread pools: one more thread id,
+    # the same number of threads.
+    @test readchomp(out) == "1 2"
+    end # let (restores @testset hard scope)
+end
+
 @testitem "bin/treebars shows a snapshot with its state and age" setup=[TreebarsTestImports] tags=[:unit, :snapshot] begin
     let
     if Sys.iswindows()

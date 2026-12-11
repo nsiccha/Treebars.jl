@@ -66,12 +66,15 @@ cat progress.txt
 ./bin/treebars watch progress.txt
 ```
 
-`interval` is a minimum interval between ordinary writes, not a freshness
-guarantee. A background task and tree changes trigger writes. If all Julia
-threads are busy and the tree does not change, the next write waits for a
-scheduling opportunity or a change. An interactive thread, selected with
-`julia -t auto,1`, gives the background task a separate place to run. Closing
-writes the final snapshot; a killed process may leave an old live record.
+`interval` is the minimum time between two writes. A change in the tree is
+written at once when the last write is that old. Between changes, Treebars'
+writer thread rewrites the file every `interval`, also while the run is inside
+a long native call or a loop that never yields. The thread is started by the
+first snapshot and is outside Julia's thread pools, so `julia -t 1` keeps the
+interval too. One limit remains: a step that never reaches a garbage
+collection safepoint, such as a native call, holds up every collection, and a
+write that triggers one waits until that step returns. Closing writes the
+final snapshot; a killed process may leave an old live record.
 
 ### Processes without Julia
 
