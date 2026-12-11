@@ -31,6 +31,7 @@ include("formatting.jl")
 include("text.jl")
 include("client_snapshot.jl")
 include("tracking.jl")
+include("writer_threads.jl")
 include("snapshot.jl")
 include("mirror.jl")
 include("convenience.jl")
@@ -71,8 +72,12 @@ See the HTMXObjects extension source for the full call signature.
 """
 function polling_fetchindex end
 
-# A snapshot file the program never closed is marked final when Julia exits.
-__init__() = atexit(_close_open_snapshots)
+# A snapshot file the program never closed is marked final when Julia exits,
+# and Treebars' own threads (src/writer_threads.jl) park before it shuts down.
+function __init__()
+    atexit(_close_open_snapshots)
+    atexit(_release_mirror_sender)
+end
 
 include("precompile.jl")
 

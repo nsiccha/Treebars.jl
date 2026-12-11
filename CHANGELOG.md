@@ -11,6 +11,29 @@ floor, for example `[compat] Treebars = "0.1.1"`, so an environment that pins
 an older Treebars commit is refused when it resolves instead of failing at run
 time. Changes before 0.1.1 are recorded in the git history only.
 
+## 0.1.15
+
+- Fix: a `mirror_progress` change made less than `interval` after the last
+  frame, just before a step that never yields, is now sent during that step.
+  Before, it waited for the step to end under every thread layout, so the
+  replica showed the step as not yet started (measured on Julia 1.10.12,
+  1.11.9, 1.12.7 and 1.13.4). The trailing frame came from a task waiting on a
+  `Timer`, which fires only while thread 1 runs libuv's event loop. Treebars
+  now starts a mirror sender thread with the first mirror: an OS thread
+  outside Julia's thread pools, like the 0.1.14 snapshot writer, so
+  `Threads.maxthreadid()` grows by one more. It sends pending changes once
+  they are `interval` old, through the mirror's `send`, under the logger
+  current at `mirror_progress`. `send` can therefore now run on that thread.
+  It is a separate thread from the snapshot writer, because a `send` may wait:
+  a socket write finishes only when thread 1 runs the event loop. So such a
+  send's frame still arrives when the step ends, while snapshot files keep
+  their interval. A send that hands the frame on without waiting, such as a
+  `put!` into an unbounded `Channel`, queues it during the step, and it
+  travels on as soon as the task reading the channel can run. A thread
+  that changes the tree while the sender thread is sending now waits for that
+  send instead of skipping its own, so a socket write the sender thread
+  started finishes as soon as thread 1 waits.
+
 ## 0.1.14
 
 - Fix: a `snapshot_progress` file now stays current while the run sits in a

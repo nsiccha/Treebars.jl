@@ -121,10 +121,15 @@ mutable struct ProgressMirror
     # Guards the queues. Innermost: never held while taking another lock, so
     # the structure hooks may take it inside a children lock.
     const spin::Threads.SpinLock
-    const wake::Base.Event
+    const wake::Base.Event            # wakes `_mirror_loop`, the fallback task
+    # The logger current where the mirror was opened: the sender thread logs a
+    # failed `send` there, as a task spawned at the open would.
+    const logger::Base.CoreLogging.AbstractLogger
+    const via_sender::Bool            # the mirror sender thread sends its trailing frames
     @atomic last_ns::UInt64
     @atomic open::Bool
     @atomic pending::Bool             # something is queued for the next frame
+    @atomic sending::Bool             # the sender thread holds `lock`
     seq::Int                          # `lock`
     next_id::Int                      # `spin`
     ops::Vector{_Op}                  # `spin`
@@ -313,12 +318,26 @@ end
     _pending!(m)
 end
 
-_pending!(m::ProgressMirror) = ((@atomicswap m.pending = true) || notify(m.wake); nothing)
+# The first change queued since the last frame tells whoever sends trailing
+# frames when the next one is due.
+function _pending!(m::ProgressMirror)
+    (@atomicswap m.pending = true) && return nothing
+    m.via_sender ? _signal_writer(_MIRROR_SENDER) : notify(m.wake)
+    nothing
+end
 
 @noinline function _send_due(m::ProgressMirror)
     (@atomic m.open) && (@atomic m.pending) || return nothing
-    # Another thread sending right now sends this change too.
-    trylock(m.lock) || return nothing
+    if !trylock(m.lock)
+        # Another thread sending right now sends this change too. But the
+        # sender thread's `send` may be waiting for this thread: a socket
+        # write waits for libuv's event loop, which outside a `@threads` region
+        # only thread 1 runs, and only while it waits. Skipping would leave
+        # both waiting until this thread yields for some other reason, so wait
+        # for the sender thread here (its frame takes microseconds otherwise).
+        (@atomic m.sending) || return nothing
+        lock(m.lock)
+    end
     try
         (@atomic m.open) && (@atomic m.pending) &&
             time_ns() >= (@atomic m.last_ns) + m.interval_ns && _send_or_stop(m)
@@ -550,7 +569,9 @@ end
 function _send_or_stop(m::ProgressMirror)
     frame = _build_frame(m)
     try
-        m.send(frame)
+        # The latest world: on the sender thread, whose world is the one it
+        # started in, a `send` defined since would not be found otherwise.
+        Base.invokelatest(m.send, frame)
         @atomic m.last_ns = time_ns()
     catch err
         _stop!(m)
@@ -588,6 +609,7 @@ end
 
 function _stop!(m::ProgressMirror)
     @lock m.spin @atomic m.open = false
+    m.via_sender && _registry_remove!(_MIRRORS, m)
     seen = Base.IdSet{ProgressNode}()
     _unwatch_mirror(m, m.root, seen)
     # Once every followed parent has lost its track under its children lock,
@@ -619,6 +641,11 @@ function _stop!(m::ProgressMirror)
     nothing
 end
 
+# The fallback for a process without the mirror sender thread (it could not
+# start, or a package image is being written): a task per mirror. Its `Timer`
+# fires only while some thread runs libuv's event loop, which outside a
+# `@threads` region is thread 1 when it is idle, so a change left pending just
+# before a step that never yields is sent only once that step ends.
 function _mirror_loop(m::ProgressMirror)
     while @atomic m.open
         if !(@atomic m.pending)
@@ -641,6 +668,63 @@ function _mirror_loop(m::ProgressMirror)
     end
 end
 
+# ── the mirror sender thread ────────────────────────────────────────────────
+#
+# One per process (src/writer_threads.jl), started by the first mirror. It
+# sends the trailing frame of every open mirror whose changes have waited
+# `interval` without a frame, so a change made just before a step that never
+# yields is sent during that step, under any thread layout. Frames are built
+# and sent under `m.lock`, as on a changing thread. A changing thread that
+# finds the sender thread holding that lock waits for it (`_send_due`).
+
+const _MIRROR_SENDER = _WriterThread{:mirrors}()
+const _MIRRORS = _Registry{ProgressMirror}()
+_writer_name(::_WriterThread{:mirrors}) = "mirror sender"
+_writer_stopped_text(::_WriterThread{:mirrors}) =
+    "open mirrors now send only when their trees change"
+_writer_fallback_text(::_WriterThread{:mirrors}) =
+    "Mirrors fall back to a task that sends pending changes between changes only while thread 1 is idle."
+_mirror_sender_main(::Ptr{Cvoid}) = _writer_main(_MIRROR_SENDER)
+_writer_entry(::_WriterThread{:mirrors}) = @cfunction(_mirror_sender_main, Cvoid, (Ptr{Cvoid},))
+
+function _writer_pass(::_WriterThread{:mirrors})
+    next = typemax(UInt64)
+    for m in @atomic _MIRRORS.open
+        next = min(next, _send_if_due(m))
+    end
+    next
+end
+
+# Sends `m`'s pending changes if they are due, then returns the `time_ns()`
+# reading at which they next will be (`typemax` while nothing is pending: the
+# next change signals the thread).
+function _send_if_due(m::ProgressMirror)
+    (@atomic m.open) && (@atomic m.pending) || return typemax(UInt64)
+    if time_ns() >= (@atomic m.last_ns) + m.interval_ns && trylock(m.lock)
+        try
+            @atomic m.sending = true
+            # Again under the lock: a changing thread may have sent meanwhile.
+            (@atomic m.open) && (@atomic m.pending) &&
+                time_ns() >= (@atomic m.last_ns) + m.interval_ns &&
+                Base.CoreLogging.with_logger(() -> _send_or_stop(m), m.logger)
+        finally
+            @atomic m.sending = false
+            unlock(m.lock)
+        end
+    end
+    (@atomic m.open) && (@atomic m.pending) || return typemax(UInt64)
+    next = (@atomic m.last_ns) + m.interval_ns
+    now = time_ns()
+    next > now ? next : now + _WRITER_RETRY_NS
+end
+
+# At exit: the sender thread stops looking at open mirrors and parks, so that
+# it runs no Julia code while Julia shuts down. Open mirrors are not closed.
+function _release_mirror_sender()
+    lock(() -> (@atomic _MIRRORS.open = ProgressMirror[]), _MIRRORS.lock)
+    _park_writer(_MIRROR_SENDER)
+end
+
 """
     mirror_progress(send, node; interval=0.05) -> ProgressMirror
     mirror_progress(f, send, node; interval=0.05)
@@ -651,22 +735,34 @@ in the receiving process with [`progress_replica`](@ref) and
 intermediate frames contain changed node states and ordered structure changes.
 Notes, timestamps and prepared-phase counts are preserved.
 
-A background task and node changes trigger sends, at most once per `interval`
-seconds. `interval=0` sends each change; `flush(handle)` sends pending changes.
+Node changes and Treebars' mirror sender thread trigger sends, at most once per
+`interval` seconds: a change is sent at once when the last frame is that old,
+and otherwise by the sender thread once it is. The sender thread is one OS
+thread per process, started by the first mirror and outside Julia's thread
+pools, so a change made just before a step that never yields is sent during
+that step under any thread layout, `-t 1` included. `interval=0` sends each
+change; `flush(handle)` sends pending changes.
 `close(handle)` sends the final frame and stops observation. The do-block
 calls `f()` and closes on every exit. Close after the work's owning wrapper
 finishes if the final frame must carry that root's terminal state.
 
-`send` runs without tree locks and is serialized per mirror. Failure on its
-first call propagates; a later failure is logged and stops the mirror while
-work continues. Use `request_interrupt!(mirror, id)` to forward a replica's
+`send` runs without tree locks and is serialized per mirror. It runs on the
+thread that opens or closes the mirror, on threads that change the tree, and on
+the sender thread. A `send` that waits for libuv, such as a socket write,
+finishes only when thread 1 runs libuv's event loop, so during a step that
+never yields on thread 1 its frame arrives when the step ends; one that hands
+the frame on without waiting, such as a `put!` into an unbounded `Channel`,
+sends it at once. Failure on its first call propagates; a later failure is
+logged and stops the mirror while work continues. Use `request_interrupt!(mirror, id)` to forward a replica's
 interrupt request. With a disabled node, the handle is `nothing` and the
 do-block still calls its callback.
 """
 function mirror_progress(send, node::ProgressNode; interval::Real=0.05)
     interval >= 0 || throw(ArgumentError("mirror_progress interval must not be negative, got $interval"))
+    _start_writer!(_MIRROR_SENDER)
     m = ProgressMirror(node, send, Float64(interval), round(UInt64, interval * 1e9), _mirror_source(),
-        ReentrantLock(), Threads.SpinLock(), Base.Event(true), UInt64(0), true, false, 0, 0,
+        ReentrantLock(), Threads.SpinLock(), Base.Event(true), Base.CoreLogging.current_logger(),
+        _writer_running(_MIRROR_SENDER), UInt64(0), true, false, false, 0, 0,
         _Op[], _Track[], ProgressNode[], Tuple{_PhaseGroup,ProgressNode}[], Int[], 0, IdDict{_PhaseGroup,Int}(),
         Dict{Int,_PhaseGroup}(), Dict{Int,Int}(), Dict{Int,Any}(), Dict{Int,Vector{Int}}())
     lock(m.lock) do
@@ -683,8 +779,16 @@ function mirror_progress(send, node::ProgressNode; interval::Real=0.05)
             _stop!(m)
             rethrow()
         end
+        # Under `m.lock`, which `_stop!` is always called under: a mirror a
+        # failing `send` stops is never registered after it was removed.
+        m.via_sender && _registry_add!(_MIRRORS, m)
     end
-    errormonitor(Threads.@spawn :interactive _mirror_loop(m))
+    if m.via_sender
+        # Changes made since the first frame are due `interval` after it.
+        _signal_writer(_MIRROR_SENDER)
+    else
+        errormonitor(Threads.@spawn :interactive _mirror_loop(m))
+    end
     m
 end
 mirror_progress(send, ::Nothing; kwargs...) = nothing
