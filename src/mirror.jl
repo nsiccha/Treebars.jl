@@ -146,7 +146,9 @@ mutable struct ProgressMirror
     const group_ids::IdDict{_PhaseGroup,Int}
     const groups::Dict{Int,_PhaseGroup}
     const group_host::Dict{Int,Int}
-    const group_sent::Dict{Int,Any}
+    # Concretely typed: the sender thread compares against it, and a compile
+    # there can wait for a busy thread 1 (src/writer_threads.jl).
+    const group_sent::Dict{Int,Tuple{Matrix{Int},Int,Vector{Union{Nothing,String}}}}
     const host_groups::Dict{Int,Vector{Int}}
 end
 
@@ -764,7 +766,8 @@ function mirror_progress(send, node::ProgressNode; interval::Real=0.05)
         ReentrantLock(), Threads.SpinLock(), Base.Event(true), Base.CoreLogging.current_logger(),
         _writer_running(_MIRROR_SENDER), UInt64(0), true, false, false, 0, 0,
         _Op[], _Track[], ProgressNode[], Tuple{_PhaseGroup,ProgressNode}[], Int[], 0, IdDict{_PhaseGroup,Int}(),
-        Dict{Int,_PhaseGroup}(), Dict{Int,Int}(), Dict{Int,Any}(), Dict{Int,Vector{Int}}())
+        Dict{Int,_PhaseGroup}(), Dict{Int,Int}(),
+        Dict{Int,Tuple{Matrix{Int},Int,Vector{Union{Nothing,String}}}}(), Dict{Int,Vector{Int}}())
     lock(m.lock) do
         held = _lock_children(node)
         try

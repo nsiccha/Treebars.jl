@@ -441,6 +441,7 @@ end
     go = joinpath(dir, "go")
     script = """
     using Treebars, Serialization
+    Base.cumulative_compile_timing(true)
     spin(s) = (t = time(); x = 0.0; while time() - t < s; x += sin(x); end; x)
     out = open($(repr(frames)), "w")
     function send(frame)
@@ -455,7 +456,10 @@ end
             spin(1.0)
             @progress "long step"
             touch($(repr(go)))
+            gcs, compiling = Base.gc_num().pause, Base.cumulative_compile_time_ns()[1]
             spin(8.0)
+            println(stderr, "during the step: ", Base.gc_num().pause - gcs, " collections, ",
+                (Base.cumulative_compile_time_ns()[1] - compiling) ÷ 1_000_000, " ms compiling")
         end
     end
     close(out)
@@ -463,11 +467,13 @@ end
     """
     out = joinpath(dir, "out")
     cmd = `$(Base.julia_cmd()) --startup-file=no -t1 --project=$(Base.active_project()) -e $script`
-    proc = run(pipeline(cmd; stdout=out, stderr=joinpath(dir, "err")); wait=false)
+    err = joinpath(dir, "err")
+    proc = run(pipeline(cmd; stdout=out, stderr=err); wait=false)
     target = initialize_progress!(:state; description="queued")
     replica = progress_replica(target)
     offset = 0
     buffer = UInt8[]
+    shown = false
     # Applies every complete frame written so far.
     function apply_new!()
         isfile(frames) || return
@@ -498,12 +504,19 @@ end
             sleep(0.05)
             apply_new!()
         end
-        @test occursin("▶ long step", render_text(target))
+        shown = occursin("▶ long step", render_text(target))
+        @test shown
         @test process_running(proc)
         @test !replica.final
     finally
         wait(proc)
     end
+    # Thread 1 neither allocates nor compiles during the step, so the child's
+    # counts are the sender thread's. A collection it starts waits until thread
+    # 1 reaches a GC safepoint, which the step never does, and its frame waits
+    # with it; compiling allocates. Code the sender thread runs is compiled
+    # beforehand (src/writer_threads.jl, `group_sent` in src/mirror.jl).
+    shown || @info "The mirror's child process, for the failure above" child_stderr = read(err, String)
     @test success(proc)
     apply_new!()
     @test replica.final

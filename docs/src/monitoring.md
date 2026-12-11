@@ -134,8 +134,11 @@ change is sent at once when the last frame is that old. Otherwise Treebars'
 mirror sender thread sends it once it is, also while the run is inside a long
 native call or a loop that never yields. Like the snapshot writer, the thread
 is started by the first mirror and is outside Julia's thread pools, so
-`julia -t 1` sends it too. `send` may therefore run on that thread, as well as
-on the threads that change the tree. A `send` that waits for libuv's event
+`julia -t 1` sends it too. The thread runs Julia code: a garbage collection it
+starts waits, as any thread's does, until thread 1 reaches a GC safepoint, and
+a loop that neither allocates nor yields, or a native call not marked GC-safe,
+reaches none, so such a frame arrives when the step ends. `send` may run on
+that thread, as well as on the threads that change the tree. A `send` that waits for libuv's event
 loop, such as a socket write, finishes only when thread 1 runs that loop: while
 thread 1 is busy in such a step, its frame arrives when the step ends. A `send`
 that hands the frame on without waiting, such as a `put!` into an unbounded
