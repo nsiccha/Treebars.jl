@@ -218,6 +218,66 @@ end
     end
 end
 
+@testitem "a lost removal cannot leave a forgotten shared child on the replica" setup=[TreebarsTestImports, MirrorHelpers] tags=[:unit, :mirror] begin
+    for lost in (0, 2, 3), reattach in (false, true)
+        root = initialize_progress!(:state; description="Job")
+        a = initialize_progress!(root; description="A")
+        b = initialize_progress!(root; description="B")
+        cache = prepare_progress!(initialize_progress!(:state; description="Elsewhere"); description="Cached")
+        reuse_progress!(cache)
+        add_child!(a, cache)
+        add_child!(b, cache)
+        (; m, frames, target, replica) = mirrored(root)
+        local_child = initialize_progress!(target; description="keep local")
+        pop!(a.children, cache)
+        flush(m)
+        pop!(b.children, cache)
+        flush(m)
+        reattach && add_child!(root, cache)
+        finalize_progress!(root)
+        close(m)
+        @test length(frames) == 4
+        for f in frames
+            f.seq == lost && continue
+            @test apply_frame!(replica, f)
+            if f.seq == 3
+                @test !occursin("Cached", render_text(target))
+            end
+        end
+        @test replica.final && replica.gaps == (lost == 0 ? 0 : 1)
+        @test !apply_frame!(replica, last(frames))
+        @test first(target.children) === local_child
+        @test times(target)[3:end] == times(root)[2:end]
+        @test count("Cached", render_text(target)) == Int(reattach)
+        @test length(replica.nodes) == length(replica.ids) == count_nodes(root)
+        @test length(replica.containers) == count_nodes(root) - 1
+    end
+end
+
+@testitem "forgetting a container releases its links to surviving children" setup=[TreebarsTestImports, MirrorHelpers] tags=[:unit, :mirror] begin
+    let
+    root = initialize_progress!(:state; description="Run")
+    shared = initialize_progress!(root; description="shared")
+    (; m, target, replica, sync!, apply_all!) = mirrored(root)
+    apply_all!()
+    copy = only(target.children)
+    for i in 1:30
+        host = initialize_progress!(root; description="reader")
+        add_child!(host, shared)
+        sync!()
+        @test length(replica.containers[replica.ids[copy]]) == 2
+        pop!(root.children, host)
+        sync!()
+        @test only(target.children) === copy
+        @test replica.containers == Dict(replica.ids[copy] => Set([1]))
+    end
+    pop!(root.children, shared)
+    close(m)
+    apply_all!()
+    @test isempty(replica.containers) && isempty(target.children)
+    end
+end
+
 @testitem "Stop on the replica reaches the source node, and later children" setup=[TreebarsTestImports, MirrorHelpers] tags=[:unit, :mirror, :interrupt] begin
     let
     asked = Int[]
@@ -353,6 +413,45 @@ end
     close(m[])                                         # nothing more is sent
     @test sends[] == 2
     @test sprint(show, m[]) == "ProgressMirror(\"Job\", closed)"
+    end
+end
+
+@testitem "a waiting send does not delay an independent mirror" setup=[TreebarsTestImports, MirrorHelpers] tags=[:unit, :mirror] begin
+    let
+    a = initialize_progress!(:state; description="A")
+    b = initialize_progress!(:state; description="B")
+    gate = Base.Event()
+    waiting = Threads.Atomic{Bool}(false)
+    delivered = Threads.Atomic{Bool}(false)
+    sent_a, sent_b = ProgressFrame[], ProgressFrame[]
+    ma = mirror_progress(a; interval=0.05) do frame
+        push!(sent_a, frame)
+        if !frame.full
+            waiting[] = true
+            wait(gate)
+        end
+    end
+    mb = mirror_progress(b; interval=0.05) do frame
+        push!(sent_b, frame)
+        frame.full || (delivered[] = true)
+    end
+    try
+        # Structural changes alone queue a frame without a leading-edge
+        # send on this task. There is no flush or further change to help B.
+        add_child!(a, initialize_progress!(:state; description="a1"))
+        @test timedwait(() -> waiting[], 5) == :ok
+        add_child!(b, initialize_progress!(:state; description="b1"))
+        @test timedwait(() -> delivered[], 5) == :ok
+    finally
+        notify(gate)
+        close(ma)
+        close(mb)
+    end
+    for (frames, label) in ((sent_a, "a1"), (sent_b, "b1"))
+        @test [(f.seq, f.full, f.final) for f in frames] ==
+            [(1, true, false), (2, false, false), (3, true, true)]
+        @test only(frames[2].nodes).description == label
+    end
     end
 end
 
@@ -716,6 +815,53 @@ end
     close(m)
     apply_all!()
     @test render_text(target; phase_overview=true) == render_text(root; phase_overview=true)
+    end
+end
+
+@testitem "moving a prepared subtree preserves nested plans on deltas and on close" setup=[TreebarsTestImports, MirrorHelpers] tags=[:unit, :mirror] begin
+    for split in (false, true), immediate in (false, true), shared in (false, true)
+        root = initialize_progress!(:state; description="Job")
+        a = initialize_progress!(root; description="A")
+        b = initialize_progress!(root; description="B")
+        with_prepared_phases(a, (cache="Cache", load="Load")) do phases
+            reuse_progress!(phases.cache)
+            with_prepared_progress(phases.load) do stage
+                with_prepared_phases(stage, ["Index"]) do nested
+                    reuse_progress!(only(nested))
+                end
+            end
+        end
+        shared && add_child!(b, a)
+        finalize_progress!(a)
+        finalize_progress!(b)
+        (; m, target, replica, sync!, apply_all!) = mirrored(root)
+        apply_all!()
+        original = first(target.children)
+        @test phase_overview(target) == phase_overview(root)
+        @test length(phase_overview(root)) == 2
+        for i in 1:(immediate ? 1 : 8)
+            pop!(root.children, a)
+            if split
+                sync!()
+                @test phase_overview(target) == phase_overview(root)
+            end
+            add_child!(root, a)
+            immediate && break
+            sync!()
+            @test phase_overview(target) == phase_overview(root)
+            @test times(target) == times(root)
+            @test length(m.groups) == length(m.group_ids) == length(m.group_sent) == 2
+            @test length(m.group_host) == length(m.host_groups) == 2
+            @test length(replica.groups) == length(replica.group_ids) == length(replica.host_groups) == 2
+        end
+        finalize_progress!(root)
+        close(m)
+        apply_all!()
+        @test (last(collect(target.children)) === original) == shared
+        @test phase_overview(target) == phase_overview(root)
+        @test times(target) == times(root)
+        @test render_text(target; phase_overview=true) == render_text(root; phase_overview=true)
+        @test occursin("1 reused", render_text(target; phase_overview=true))
     end
 end
 

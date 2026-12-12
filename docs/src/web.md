@@ -24,17 +24,24 @@ htmx_ws_progress
 
 ## Pages without a Julia server
 
-A static page, such as one whose Web Worker does the work, has no server to
-render HTML. Its build writes [`htmx_treebar_styles`](@ref) and
-[`htmx_treebar_script`](@ref) into the page once. The page then calls
-`treebarRender` with a plain snapshot of the tree whenever the worker reports
-progress. The tree is drawn as the frame [`htmx_ws_render`](@ref) writes, so
-pills, ticking clocks and translated words work as they do on a WebSocket
-page. The snapshot's keys are listed under [`htmx_treebar_script`](@ref).
+Whenever a Web Worker reports progress, call
+`treebarRender('progress', snapshot)` on the page. The snapshot's keys are
+listed under [`htmx_treebar_script`](@ref).
 
-HTMXObjects loads Treebars' script on its own only on pages that show a poller
-or a board. A page that draws trees only with `treebarRender` includes
-`htmx_treebar_script()` itself.
+On an `htmx()` page built with Treebars loaded and the default
+`treebars_assets=true`, HTMXObjects 0.1.260 and later include both assets
+in the static export. With `scripts=:after_paint`, put
+`<div id="progress" class="treebar-ws-frame"></div>` in the initial markup
+so the loader sees it, then start the worker inside `htmxoReady(...)`.
+
+For a standalone page, include [`htmx_treebar_styles`](@ref) and
+[`htmx_treebar_script`](@ref) once in the page head. A plain target also
+works here. The first call creates the frame inside it.
+
+An empty frame starts with pending and failed rows visible. Use the pills
+to show finished, skipped or reused rows. An existing frame keeps explicit
+visibility settings and any language supplied by [`htmx_ws_render`](@ref).
+Later snapshots replace the tree inside the frame and keep the viewer's choices.
 
 ## Job boards
 

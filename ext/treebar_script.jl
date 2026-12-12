@@ -942,6 +942,11 @@ htmx_treebar_script() = h.script(Raw("""
             el.replaceChildren(frame);
         } else {
             tpl.innerHTML = nodeHTML(snapshot, textsOf(frame));
+            // A static page can supply just the frame class. Fill missing
+            // settings only after the whole snapshot has rendered successfully.
+            PILL_DEFAULTS.forEach(function(a){
+                if (!frame.hasAttribute(a[0])) frame.setAttribute(a[0], a[1]);
+            });
             var keep = frame.querySelector(':scope > .treebar-freshness');
             var nodes = Array.prototype.slice.call(tpl.content.childNodes);
             if (keep) nodes.unshift(keep);

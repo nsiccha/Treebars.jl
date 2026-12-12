@@ -115,8 +115,7 @@ mutable struct ProgressMirror
     const interval::Float64
     const interval_ns::UInt64
     const source::UInt64
-    # Held while a frame is built and sent; a changing thread only `trylock`s
-    # it, so threads never wait for each other's frames.
+    # Serializes frame building and delivery across all send paths.
     const lock::ReentrantLock
     # Guards the queues. Innermost: never held while taking another lock, so
     # the structure hooks may take it inside a children lock.
@@ -324,7 +323,16 @@ end
 # frames when the next one is due.
 function _pending!(m::ProgressMirror)
     (@atomicswap m.pending = true) && return nothing
-    m.via_sender ? _signal_writer(_MIRROR_SENDER) : notify(m.wake)
+    m.via_sender && _signal_writer(_MIRROR_SENDER)
+    notify(m.wake)
+    nothing
+end
+
+# Check all three conditions together under m.lock. Another sender can have
+# drained the queue and a new change arrived while we waited for the lock.
+function _send_due_locked(m::ProgressMirror)
+    (@atomic m.open) && (@atomic m.pending) &&
+        time_ns() >= (@atomic m.last_ns) + m.interval_ns && _send_or_stop(m)
     nothing
 end
 
@@ -341,8 +349,7 @@ end
         lock(m.lock)
     end
     try
-        (@atomic m.open) && (@atomic m.pending) &&
-            time_ns() >= (@atomic m.last_ns) + m.interval_ns && _send_or_stop(m)
+        _send_due_locked(m)
     finally
         unlock(m.lock)
     end
@@ -403,13 +410,17 @@ function _build_frame(m::ProgressMirror; full::Bool=false, final::Bool=false)
     for t in dirty
         @atomic t.dirty = false
     end
+    # A host detached and reattached between frames has a new node id but
+    # the same plan objects. Retire its old ids and cached counts before
+    # looking up those plans, including when this is the closing frame.
+    foreach(host -> _forget_host_groups!(m, host), left_hosts)
     m.seq += 1
     plans = Tuple{_PhaseGroup,ProgressNode}[]
     for (group, from) in left
         _plan_chain!(plans, group, from)
     end
     if full
-        frame = _full_frame(m, final, plans)
+        _full_frame(m, final, plans)
     else
         nodes = _NodeState[]
         for t in dirty
@@ -420,12 +431,8 @@ function _build_frame(m::ProgressMirror; full::Bool=false, final::Bool=false)
             _hosted_plans!(plans, node)
         end
         groups, order = _group_states(m, plans, false)
-        frame = ProgressFrame(m.source, m.seq, false, final, nodes, ops, Pair{Int,Vector{Int}}[], groups, order)
+        ProgressFrame(m.source, m.seq, false, final, nodes, ops, Pair{Int,Vector{Int}}[], groups, order)
     end
-    # The plans of nodes that left are not sent again: forget them, so a long
-    # run's tables stay the size of its tree.
-    foreach(host -> _forget_host_groups!(m, host), left_hosts)
-    frame
 end
 
 # A phase node's state counts in its plan and in the plan's surviving-owner
@@ -643,18 +650,18 @@ function _stop!(m::ProgressMirror)
     nothing
 end
 
-# The fallback for a process without the mirror sender thread (it could not
-# start, or a package image is being written): a task per mirror. Its `Timer`
-# fires only while some thread runs libuv's event loop, which outside a
-# `@threads` region is thread 1 when it is idle, so a change left pending just
-# before a step that never yields is sent only once that step ends.
+# One task per mirror can deliver while the sender thread waits in another
+# mirror's callback. It parks without a timer when idle. Give the sender one
+# retry interval's head start when available. It can run even when thread 1
+# is busy and cannot fire timers.
 function _mirror_loop(m::ProgressMirror)
+    delay = m.interval_ns + (m.via_sender ? _WRITER_RETRY_NS : UInt64(0))
     while @atomic m.open
         if !(@atomic m.pending)
             wait(m.wake)
             continue
         end
-        wait_s = (signed((@atomic m.last_ns) + m.interval_ns) - signed(time_ns())) / 1e9
+        wait_s = (signed((@atomic m.last_ns) + delay) - signed(time_ns())) / 1e9
         if wait_s > 0
             timer = Timer(_ -> notify(m.wake), wait_s)
             try
@@ -664,9 +671,7 @@ function _mirror_loop(m::ProgressMirror)
             end
             continue
         end
-        lock(m.lock) do
-            (@atomic m.open) && (@atomic m.pending) && _send_or_stop(m)
-        end
+        @lock m.lock _send_due_locked(m)
     end
 end
 
@@ -683,7 +688,7 @@ const _MIRROR_SENDER = _WriterThread{:mirrors}()
 const _MIRRORS = _Registry{ProgressMirror}()
 _writer_name(::_WriterThread{:mirrors}) = "mirror sender"
 _writer_stopped_text(::_WriterThread{:mirrors}) =
-    "open mirrors now send only when their trees change"
+    "open mirrors still send on changes and from their Julia tasks"
 _writer_fallback_text(::_WriterThread{:mirrors}) =
     "Mirrors fall back to a task that sends pending changes between changes only while thread 1 is idle."
 _mirror_sender_main(::Ptr{Cvoid}) = _writer_main(_MIRROR_SENDER)
@@ -705,10 +710,7 @@ function _send_if_due(m::ProgressMirror)
     if time_ns() >= (@atomic m.last_ns) + m.interval_ns && trylock(m.lock)
         try
             @atomic m.sending = true
-            # Again under the lock: a changing thread may have sent meanwhile.
-            (@atomic m.open) && (@atomic m.pending) &&
-                time_ns() >= (@atomic m.last_ns) + m.interval_ns &&
-                Base.CoreLogging.with_logger(() -> _send_or_stop(m), m.logger)
+            Base.CoreLogging.with_logger(() -> _send_due_locked(m), m.logger)
         finally
             @atomic m.sending = false
             unlock(m.lock)
@@ -750,7 +752,9 @@ finishes if the final frame must carry that root's terminal state.
 
 `send` runs without tree locks and is serialized per mirror. It runs on the
 thread that opens or closes the mirror, on threads that change the tree, and on
-the sender thread. A `send` that waits for libuv, such as a socket write,
+the sender thread. Each mirror also has a Julia task that can deliver pending
+changes when the sender is busy with another mirror and the scheduler can
+run the task. A `send` that waits for libuv, such as a socket write,
 finishes only when thread 1 runs libuv's event loop, so during a step that
 never yields on thread 1 its frame arrives when the step ends; one that hands
 the frame on without waiting, such as a `put!` into an unbounded `Channel`,
@@ -786,12 +790,9 @@ function mirror_progress(send, node::ProgressNode; interval::Real=0.05)
         # failing `send` stops is never registered after it was removed.
         m.via_sender && _registry_add!(_MIRRORS, m)
     end
-    if m.via_sender
-        # Changes made since the first frame are due `interval` after it.
-        _signal_writer(_MIRROR_SENDER)
-    else
-        errormonitor(Threads.@spawn :interactive _mirror_loop(m))
-    end
+    # Changes made since the first frame are due `interval` after it.
+    m.via_sender && _signal_writer(_MIRROR_SENDER)
+    errormonitor(Threads.@spawn :interactive _mirror_loop(m))
     m
 end
 mirror_progress(send, ::Nothing; kwargs...) = nothing
@@ -863,6 +864,9 @@ mutable struct ProgressReplica
     @atomic root_forwarded::Bool
     const nodes::Dict{Int,ProgressNode}
     const ids::IdDict{ProgressNode,Int}
+    # Mirrored attachments, independent of each node's fixed creation parent.
+    # A missing REMOVE can leave more than one container at FORGET time.
+    const containers::Dict{Int,Set{Int}}
     const groups::Dict{Int,_PhaseGroup}
     const group_ids::IdDict{_PhaseGroup,Int}
     const host_groups::Dict{Int,Vector{Int}}   # node id => the plans it holds
@@ -912,7 +916,8 @@ from the mirror are left alone.
 """
 function progress_replica(target::ProgressNode{<:StateProgress}; on_interrupt=nothing)
     r = ProgressReplica(target, on_interrupt, ReentrantLock(), UInt64(0), 0, false, 0, false,
-        Dict{Int,ProgressNode}(1 => target), IdDict{ProgressNode,Int}(target => 1), Dict{Int,_PhaseGroup}(),
+        Dict{Int,ProgressNode}(1 => target), IdDict{ProgressNode,Int}(target => 1),
+        Dict{Int,Set{Int}}(), Dict{Int,_PhaseGroup}(),
         IdDict{_PhaseGroup,Int}(), Dict{Int,Vector{Int}}())
     if !isnothing(on_interrupt)
         _register!(r)
@@ -1022,16 +1027,28 @@ function _apply_state!(node::ProgressNode, rec::_NodeState)
     _progress_changed(sp)
 end
 
+function _attach_replica_child!(r::ProgressReplica, c::Int, x::Int)
+    push!(r.nodes[c].children, r.nodes[x])
+    push!(get!(Set{Int}, r.containers, x), c)
+end
+
+function _detach_replica_child!(r::ProgressReplica, c::Int, x::Int)
+    containers = get(r.containers, x, nothing)
+    isnothing(containers) && return
+    c in containers || return
+    delete!(containers, c)
+    isempty(containers) && delete!(r.containers, x)
+    pop!(r.nodes[c].children, r.nodes[x], nothing)
+end
+
 function _apply_ops!(r::ProgressReplica, ops)
     for (kind, c, x) in ops
         if kind == _FORGET
             x == 1 || _forget_replica_node!(r, x)
             continue
         end
-        container = get(r.nodes, c, nothing)
-        child = get(r.nodes, x, nothing)
-        (isnothing(container) || isnothing(child)) && continue
-        kind == _APPEND ? push!(container.children, child) : pop!(container.children, child, nothing)
+        haskey(r.nodes, c) && haskey(r.nodes, x) || continue
+        kind == _APPEND ? _attach_replica_child!(r, c, x) : _detach_replica_child!(r, c, x)
     end
 end
 
@@ -1041,14 +1058,17 @@ function _apply_children!(r::ProgressReplica, f::ProgressFrame)
     for (c, ids) in f.children
         container = get(r.nodes, c, nothing)
         isnothing(container) && continue
-        want = ProgressNode[r.nodes[id] for id in ids if haskey(r.nodes, id)]
-        have = ProgressNode[x for x in collect(container.children) if x isa ProgressNode && haskey(r.ids, x)]
-        have == want && continue
-        for x in have
-            pop!(container.children, x, nothing)
+        have = Int[]
+        for child in container.children
+            x = get(r.ids, child, 0)
+            c in get(r.containers, x, ()) && push!(have, x)
         end
-        for x in want
-            push!(container.children, x)
+        have == ids && continue
+        for x in have
+            _detach_replica_child!(r, c, x)
+        end
+        for x in ids
+            haskey(r.nodes, x) && _attach_replica_child!(r, c, x)
         end
     end
     present = Set(rec.id for rec in f.nodes)
@@ -1060,8 +1080,19 @@ end
 # A node that left the source tree: drop it and the plans it held, so a long
 # run's replica stays the size of its tree.
 function _forget_replica_node!(r::ProgressReplica, id::Int)
-    node = pop!(r.nodes, id, nothing)
-    isnothing(node) || delete!(r.ids, node)
+    node = get(r.nodes, id, nothing)
+    isnothing(node) && return
+    # Drop even links whose REMOVE was lost, while we still know the node.
+    for c in pop!(r.containers, id, ())
+        pop!(r.nodes[c].children, node, nothing)
+    end
+    # A whole subtree can leave without individual REMOVE operations.
+    # Its children can still be attached elsewhere. Iteration takes a snapshot.
+    for child in node.children
+        _detach_replica_child!(r, id, get(r.ids, child, 0))
+    end
+    delete!(r.nodes, id)
+    delete!(r.ids, node)
     for gid in pop!(r.host_groups, id, Int[])
         delete!(r.group_ids, pop!(r.groups, gid))
     end

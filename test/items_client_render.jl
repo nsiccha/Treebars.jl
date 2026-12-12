@@ -253,6 +253,33 @@ end
               children: [{description: 'Vorbereitung', status: 'pending'}]});
             r.adopt = adopted.id;
             r.de = adopted.querySelector('.treebar-child-pending .treebar-duration').textContent;
+            // Compare a newly created frame, the static loader's marker, a
+            // partially configured frame and a translated server frame.
+            var statuses = ['pending', 'finished', 'reused', 'skipped', 'failed'];
+            var rows = statuses.map(function(s){ return {description:s, status:s}; });
+            function visible(f){
+              return Array.from(f.querySelectorAll('.treebar-children > [class^="treebar-child-"]'))
+                .filter(function(row){ return getComputedStyle(row).display !== 'none'; })
+                .map(function(row){ return row.className.slice('treebar-child-'.length); }).join(',');
+            }
+            ['plain', 'empty', 'partial', 'planned'].forEach(function(id){
+              var el = document.getElementById(id);
+              var before = el.outerHTML;
+              try { treebarRender(el, {status:'running', children:[{status:'bogus'}]}); }
+              catch (e) { r[id+'Invalid'] = el.outerHTML === before; }
+              var f = treebarRender(el, {status:'running', children:rows});
+              var badge = f.querySelector('.treebar-freshness');
+              r[id+'Initial'] = visible(f);
+              f.querySelector('.treebar-pill-reused').click();
+              f.querySelector('.treebar-pill-pending').click();
+              r[id+'Click'] = visible(f);
+              var next = treebarRender(id, {status:'finished', children:[rows[4], rows[2], rows[0]]});
+              r[id+'Next'] = visible(next);
+              r[id+'Stable'] = next === f && (id !== 'empty' && id !== 'partial' || f === el)
+                && next.querySelector('.treebar-freshness') === badge;
+              r[id+'Rows'] = next.querySelectorAll('.treebar-children > [class^="treebar-child-"]').length;
+              if (id === 'planned') r.deNext = next.querySelector('.treebar-child-pending .treebar-duration').textContent;
+            });
             try { treebarRender('worker', {description: 'x', status: 'bogus'}); r.err = 0; } catch (e) { r.err = 1; }
             treebarRender('worker', {description: 'Fit', status: 'finished', elapsed_ms: 2500});
             r.f0 = frame.querySelector('.treebar-duration').textContent;
@@ -269,6 +296,8 @@ end
         page = "<!DOCTYPE html>" * sprint(show, MIME"text/html"(), h.html(
             h.head(h.meta(charset="utf-8"), htmx_treebar_styles(), htmx_treebar_script()),
             h.body(h.div(id="worker"),
+                   h.div(id="plain"), h.div(id="empty", class="treebar-ws-frame"),
+                   h.div(id="partial", class="treebar-ws-frame", data_show_finished="1", data_show_pending="0"),
                    h.div(id="planned", Raw(htmx_ws_render(planned; id="planned-progress", texts=de))),
                    h.script(Raw(driver)))))
         dir = mktempdir()
@@ -290,6 +319,16 @@ end
         @test get(r, "eta", "") == "1"
         @test get(r, "adopt", "") == "planned-progress"  # a frame already there is adopted…
         @test get(r, "de", "") == " — " * de.pending      # …and keeps its language
+        @test get(r, "deNext", "") == " — " * de.pending
+        for id in ("plain", "empty", "partial", "planned")
+            partial = id == "partial"
+            @test r[id*"Invalid"] == "true"
+            @test r[id*"Initial"] == (partial ? "finished,failed" : "pending,failed")
+            @test r[id*"Click"] == (partial ? "pending,finished,reused,failed" : "reused,failed")
+            @test r[id*"Next"] == (partial ? "failed,reused,pending" : "failed,reused")
+            @test r[id*"Stable"] == "true"
+            @test r[id*"Rows"] == "3"
+        end
         @test get(r, "err", "") == "1"
         @test get(r, "f0", "") == " — done (2.5s)"
         @test get(r, "f1", "") == get(r, "f0", "x") # an ended clock stays still
