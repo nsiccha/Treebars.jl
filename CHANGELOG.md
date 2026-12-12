@@ -11,6 +11,18 @@ floor, for example `[compat] Treebars = "0.1.1"`, so an environment that pins
 an older Treebars commit is refused when it resolves instead of failing at run
 time. Changes before 0.1.1 are recorded in the git history only.
 
+## 0.1.16
+
+- A waiting `mirror_progress` callback no longer holds up other mirrors when
+  Julia can run a task. The dedicated sender still runs during busy steps.
+  Calls to `send` remain serialized within each mirror.
+- A replica removes deleted shared children even if it missed an earlier
+  removal. Moving a subtree between frames keeps its prepared-phase counts
+  and order, including when the next frame is the final one.
+- `treebarRender` fills in missing visibility settings when it adopts a
+  frame. An empty `treebar-ws-frame` now starts with the same rows visible
+  as a newly created frame, and the first click toggles each group.
+
 ## 0.1.15
 
 - Fix: a `mirror_progress` change made less than `interval` after the last

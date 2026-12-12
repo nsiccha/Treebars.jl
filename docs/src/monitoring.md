@@ -137,8 +137,14 @@ is started by the first mirror and is outside Julia's thread pools, so
 `julia -t 1` sends it too. The thread runs Julia code: a garbage collection it
 starts waits, as any thread's does, until thread 1 reaches a GC safepoint, and
 a loop that neither allocates nor yields, or a native call not marked GC-safe,
-reaches none, so such a frame arrives when the step ends. `send` may run on
-that thread, as well as on the threads that change the tree. A `send` that waits for libuv's event
+reaches none, so such a frame arrives when the step ends.
+
+Each mirror also has a Julia task. If the sender is waiting in one mirror's
+callback, another mirror's task can deliver its pending frame as soon as
+the scheduler can run it and the frame is due. If both the sender and Julia
+are busy, delivery waits. Calls to `send` are serialized per mirror and can
+run on the sender thread, the task, or a thread changing the tree.
+A `send` that waits for libuv's event
 loop, such as a socket write, finishes only when thread 1 runs that loop: while
 thread 1 is busy in such a step, its frame arrives when the step ends. A `send`
 that hands the frame on without waiting, such as a `put!` into an unbounded
