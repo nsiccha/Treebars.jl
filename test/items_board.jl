@@ -260,6 +260,10 @@ end
         running = _board_html(polling_fetchindex(identity, app.gated, :k1; poll_url="/p", label="Board job"))
         @test occursin("treebar-poller-inner", running)
         if ledger
+            # The ledger lists a running job once it is 0.1 s old (HTMXObjects'
+            # grace period: shorter executions are requests, not jobs), and a
+            # warm, fast runner renders the poller sooner than that.
+            @test timedwait(() -> length(mine("Board job")) == 1, 10.0) === :ok
             job = only(mine("Board job"))
             @test job.state === :running
             @test job.progress !== nothing
