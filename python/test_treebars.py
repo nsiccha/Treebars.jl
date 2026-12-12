@@ -211,8 +211,16 @@ class Snapshots(unittest.TestCase):
                     time.sleep(0.03)
                     tb.update_progress(draws, tb.IncrementBy(1))
                     if k == 2:
-                        time.sleep(0.12)  # the background thread writes meanwhile
+                        # The background thread writes meanwhile, within about one
+                        # interval; a loaded CI runner can take several. Read
+                        # again until a deadline, but not in a tight loop: on
+                        # Windows a reader holding the file makes os.replace fail.
+                        deadline = time.monotonic() + 5
+                        time.sleep(0.12)
                         mid = self.read()
+                        while "(3/5)" not in mid and time.monotonic() < deadline:
+                            time.sleep(0.05)
+                            mid = self.read()
         header, body = first.split("\n", 1)
         m = HEADER.match(header)
         self.assertIsNotNone(m, header)
