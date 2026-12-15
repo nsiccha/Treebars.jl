@@ -285,9 +285,11 @@ class Snapshots(unittest.TestCase):
             raise PermissionError(13, "held by a reader", dst)
 
         with tb.with_progress("state", description="root") as root:
-            with tb.snapshot_progress(root, self.path, interval=0.01) as s:
-                with mock.patch.object(tb, "_REPLACE_TRIES", 5), mock.patch("os.replace", refused), \
-                        self.assertLogs("treebars", level="ERROR") as logs:
+            # is_open clears before the writer logs. Keep capturing through
+            # close(), which waits for the writer to release its lock.
+            with self.assertLogs("treebars", level="ERROR") as logs, \
+                    tb.snapshot_progress(root, self.path, interval=0.01) as s:
+                with mock.patch.object(tb, "_REPLACE_TRIES", 5), mock.patch("os.replace", refused):
                     deadline = time.monotonic() + 5
                     while s.is_open and time.monotonic() < deadline:
                         time.sleep(0.01)
