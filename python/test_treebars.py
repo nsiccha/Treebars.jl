@@ -13,6 +13,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import treebars as tb  # noqa: E402
@@ -252,6 +253,74 @@ class Snapshots(unittest.TestCase):
                 tb.snapshot_progress(root, os.path.join(self.dir, "missing", "run.progress"))
         with self.assertRaises(ValueError):
             tb.snapshot_progress(root, self.path, interval=0)
+
+    def test_a_briefly_held_file_keeps_the_snapshot_live(self):
+        # On Windows os.replace fails while a reader holds the file; the writer
+        # tries again instead of stopping. Simulated here, so it runs anywhere.
+        real = os.replace
+        calls = {"refused": 0, "written": 0}
+
+        def held_three_times(src, dst):
+            if dst == self.path:
+                if calls["refused"] < 3:
+                    calls["refused"] += 1
+                    raise PermissionError(13, "held by a reader", dst)
+                calls["written"] += 1
+            return real(src, dst)
+
+        with tb.with_progress("state", description="root") as root:
+            with tb.snapshot_progress(root, self.path, interval=0.01) as s:
+                with mock.patch.object(tb, "_REPLACE_TRIES", 5), mock.patch("os.replace", held_three_times):
+                    deadline = time.monotonic() + 5
+                    while calls["written"] < 2 and time.monotonic() < deadline:
+                        time.sleep(0.01)
+                self.assertEqual(calls["refused"], 3)
+                self.assertGreaterEqual(calls["written"], 2)
+                self.assertTrue(s.is_open)
+        self.assertEqual(HEADER.match(self.read().split("\n", 1)[0]).group(1), "final")
+        self.assertEqual(os.listdir(self.dir), ["run.progress"])
+
+    def test_a_persistent_replace_failure_stops_the_snapshot(self):
+        def refused(src, dst):
+            raise PermissionError(13, "held by a reader", dst)
+
+        with tb.with_progress("state", description="root") as root:
+            with tb.snapshot_progress(root, self.path, interval=0.01) as s:
+                with mock.patch.object(tb, "_REPLACE_TRIES", 5), mock.patch("os.replace", refused), \
+                        self.assertLogs("treebars", level="ERROR") as logs:
+                    deadline = time.monotonic() + 5
+                    while s.is_open and time.monotonic() < deadline:
+                        time.sleep(0.01)
+                self.assertFalse(s.is_open)
+        self.assertIn("it is no longer updated", logs.output[0])
+        self.assertEqual(os.listdir(self.dir), ["run.progress"])
+
+    @unittest.skipUnless(os.name == "nt", "only Windows refuses to replace a file that a reader holds")
+    def test_windows_reader_holding_the_file(self):
+        # The real hazard: Python's open() does not share delete access, so the
+        # first replace is refused. The reader then lets go, as one does after a
+        # few milliseconds, and the writer's next try gets through.
+        real = os.replace
+        refused = []
+        with tb.with_progress("state", description="root") as root:
+            s = tb.snapshot_progress(root, self.path, interval=60)
+            reader = open(self.path, encoding="utf-8")
+
+            def reader_lets_go(src, dst):
+                try:
+                    return real(src, dst)
+                except PermissionError:
+                    refused.append(dst)
+                    reader.close()
+                    raise
+
+            try:
+                with mock.patch("os.replace", reader_lets_go):
+                    s.close()
+            finally:
+                reader.close()
+        self.assertEqual(refused, [self.path])
+        self.assertEqual(HEADER.match(self.read().split("\n", 1)[0]).group(1), "final")
 
     def test_snapshot_needs_a_root(self):
         with tb.with_progress("state", description="root") as root:
