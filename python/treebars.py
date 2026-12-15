@@ -561,6 +561,24 @@ def _seconds_text(x):
     return str(int(x)) if float(x).is_integer() else repr(float(x))
 
 
+# os.replace swaps the file in one step, so a reader never sees half of it. On
+# Windows it fails while a reader has the file open without delete sharing,
+# Python's own open() among them; a reader holds it for milliseconds, so a few
+# tries get past it. Treebars.jl's _replace_file (src/snapshot.jl) does the same.
+_REPLACE_TRIES = 5 if os.name == "nt" else 1
+
+
+def _replace_file(tmp, path):
+    for attempt in range(1, _REPLACE_TRIES + 1):
+        try:
+            os.replace(tmp, path)
+            return
+        except OSError:
+            if attempt == _REPLACE_TRIES:
+                raise
+            time.sleep(0.02)
+
+
 class ProgressSnapshot:
     """A live snapshot file opened by :func:`snapshot_progress`.
 
@@ -608,7 +626,7 @@ class ProgressSnapshot:
         text = render_text(self.node)
         with open(self._tmp, "w", encoding="utf-8", newline="\n") as io:
             io.write(self._header(state) + "\n" + text + "\n")
-        os.replace(self._tmp, self.path)
+        _replace_file(self._tmp, self.path)
         self._last_ns = time.monotonic_ns()
 
     def _stop(self):
