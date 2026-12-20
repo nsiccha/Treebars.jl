@@ -176,17 +176,17 @@ end
         add_child!(right, shared)
         add_child!(b, shared)
         # Snapshot and mirror tracks coexist, including nodes attached later.
-        @test Treebars._snapshot_track_for(shared, sa).refs == 2
-        @test Treebars._snapshot_track_for(leaf, sa) !== nothing
-        @test Treebars._snapshot_track_for(shared, sb) !== nothing
+        @test Treebars._track_for(shared, sa).refs == 2
+        @test Treebars._track_for(leaf, sa) !== nothing
+        @test Treebars._track_for(shared, sb) !== nothing
         @test Treebars._track_for(shared, m) !== nothing
         pop!(left.children, shared)
-        @test Treebars._snapshot_track_for(shared, sa).refs == 1
+        @test Treebars._track_for(shared, sa).refs == 1
         pop!(right.children, shared)
-        @test Treebars._snapshot_track_for(shared, sa) === nothing
-        @test Treebars._snapshot_track_for(leaf, sa) === nothing
+        @test Treebars._track_for(shared, sa) === nothing
+        @test Treebars._track_for(leaf, sa) === nothing
         @test Treebars._track_for(shared, m) === nothing
-        @test Treebars._snapshot_track_for(shared, sb) !== nothing
+        @test Treebars._track_for(shared, sb) !== nothing
         @atomic sb.last_ns = time_ns() - sb.interval_ns
         update_progress!(leaf, "still observed")
         @test occursin("still observed", read(sb.path, String))
@@ -195,7 +195,7 @@ end
         @test isnothing(@atomic leaf.children.track)
         add_child!(a, shared)
         close(sa)
-        @test Treebars._snapshot_track_for(shared, sa) === nothing
+        @test Treebars._track_for(shared, sa) === nothing
         @test Treebars._track_for(shared, m) !== nothing
         close(m)
         @test isnothing(@atomic shared.impl.track)

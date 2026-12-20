@@ -35,6 +35,7 @@ mutable struct ProgressSnapshot
     # waits for another thread's write.
     const lock::ReentrantLock
     const spin::Threads.SpinLock
+    const unwatch::WeakKeyDict{_ProgressTrack,Nothing}
     const wake::Base.Event
     # The logger current where the snapshot was opened: the writer thread logs
     # a failed write there, as a task spawned at the open would.
@@ -44,26 +45,28 @@ mutable struct ProgressSnapshot
 end
 
 # One reference per observed parent edge (plus the root's reference). Shared
-# subgraphs stay observed until their last edge goes away. No node pointer is
-# retained here, so detached transient work is not kept alive by observation.
+# subgraphs stay observed until their last edge goes away. As for mirrors,
+# shutdown only needs a weak reference to the track of a detached cycle.
 mutable struct _SnapshotTrack <: _ProgressTrack
     const snapshot::ProgressSnapshot
+    @atomic node::Union{Nothing,ProgressNode}
     refs::Int # snapshot.spin; children locks serialize adoption and removal
 end
 _track_owner(t::_SnapshotTrack) = t.snapshot
-_snapshot_track_for(node, s) = _find_track(node, s, _SnapshotTrack)
-_snapshot_children(node) = node.children isa ThreadsafeSet ? _mirrored_children(node) : collect(node.children)
+_track_for(node::ProgressNode, s::ProgressSnapshot) = _find_track(node, s, _SnapshotTrack)
+_unref!(::ProgressSnapshot, parent, t::_SnapshotTrack, node) = (t.refs -= 1; t.refs == 0)
+_observed_children(::ProgressSnapshot, node) = node.children isa ThreadsafeSet ? _mirrored_children(node) : collect(node.children)
 
 function _snapshot_append!(s::ProgressSnapshot, node::ProgressNode)
     held = _lock_children(node)
     try
         (@atomic s.open) || return nothing
-        t = _snapshot_track_for(node, s)
+        t = _track_for(node, s)
         if isnothing(t)
-            t = _SnapshotTrack(s, 1)
+            t = _SnapshotTrack(s, node, 1)
             node.impl isa StateProgress && _add_track!(node.impl, t)
             node.children isa ThreadsafeSet && _add_track!(node.children, t)
-            for child in _snapshot_children(node)
+            for child in _observed_children(s, node)
                 _snapshot_append!(s, child)
             end
         else
@@ -76,54 +79,15 @@ function _snapshot_append!(s::ProgressSnapshot, node::ProgressNode)
 end
 _snapshot_append!(::ProgressSnapshot, ::Any) = nothing
 
-function _snapshot_remove!(s::ProgressSnapshot, node::ProgressNode)
-    held = _lock_children(node)
-    try
-        t = _snapshot_track_for(node, s)
-        isnothing(t) && return nothing
-        gone = @lock s.spin (t.refs -= 1; t.refs == 0)
-        gone || return nothing
-        node.impl isa StateProgress && _remove_track!(node.impl, t)
-        node.children isa ThreadsafeSet && _remove_track!(node.children, t)
-        for child in _snapshot_children(node)
-            _snapshot_remove!(s, child)
-        end
-    finally
-        _unlock_children(held)
-    end
-    nothing
-end
-_snapshot_remove!(::ProgressSnapshot, ::Any) = nothing
-
 _tracked_append(t::_SnapshotTrack, x) = _snapshot_append!(t.snapshot, x)
-_tracked_remove(t::_SnapshotTrack, x) = _snapshot_remove!(t.snapshot, x)
+_tracked_remove(t::_SnapshotTrack, x::ProgressNode) = _drop_edge!(t.snapshot, t, x)
+_tracked_remove(::_SnapshotTrack, ::Any) = nothing
 @inline function _track_changed(t::_SnapshotTrack)
     _track_changed(t, time_ns())
 end
 @inline function _track_changed(t::_SnapshotTrack, tick::UInt64)
     s = t.snapshot
     _is_due(s, tick) && _write_due_snapshot(s)
-    nothing
-end
-
-function _unwatch_snapshot(s::ProgressSnapshot)
-    seen = Base.IdSet{ProgressNode}()
-    stack = ProgressNode[s.node]
-    while !isempty(stack)
-        node = pop!(stack)
-        _first_seen!(seen, node) || continue
-        held = _lock_children(node)
-        try
-            t = _snapshot_track_for(node, s)
-            if !isnothing(t)
-                node.impl isa StateProgress && _remove_track!(node.impl, t)
-                node.children isa ThreadsafeSet && _remove_track!(node.children, t)
-            end
-            append!(stack, (c for c in _snapshot_children(node) if c isa ProgressNode))
-        finally
-            _unlock_children(held)
-        end
-    end
     nothing
 end
 
@@ -136,8 +100,8 @@ const _SNAPSHOT_IDS = Threads.Atomic{Int}(0)
 
 _register!(s::ProgressSnapshot) = _registry_add!(_SNAPSHOTS, s)
 function _unregister!(s::ProgressSnapshot)
-    @atomic s.open = false
-    _unwatch_snapshot(s)
+    @lock s.spin @atomic s.open = false
+    _unwatch!(s, s.node)
     _registry_remove!(_SNAPSHOTS, s)
     notify(s.wake)
     nothing
@@ -152,10 +116,6 @@ end
         unlock(s.lock)
     end
 end
-
-# The next write is due once `interval` has passed since the last one. Added,
-# not subtracted: another thread may have written after `t` was read.
-_is_due(s::ProgressSnapshot, t) = t >= (@atomic s.last_ns) + s.interval_ns
 
 function _snapshot_header(s::ProgressSnapshot, state)
     t = time()
@@ -214,7 +174,7 @@ end
 # region is thread 1 when it is idle, so it keeps the cadence only then.
 function _snapshot_loop(s::ProgressSnapshot)
     while @atomic s.open
-        wait_s = (signed((@atomic s.last_ns) + s.interval_ns) - signed(time_ns())) / 1e9
+        wait_s = (signed(_due_at(s)) - signed(time_ns())) / 1e9
         if wait_s > 0
             timer = Timer(_ -> notify(s.wake), wait_s)
             try
@@ -246,22 +206,14 @@ _on_snapshot_writer() = _on_writer(_SNAPSHOT_WRITER)
 _snapshot_writer_main(::Ptr{Cvoid}) = _writer_main(_SNAPSHOT_WRITER)
 _writer_entry(::_WriterThread{:snapshots}) = @cfunction(_snapshot_writer_main, Cvoid, (Ptr{Cvoid},))
 
-function _writer_pass(::_WriterThread{:snapshots})
-    next = typemax(UInt64)
-    for s in @atomic _SNAPSHOTS.open
-        next = min(next, _write_if_due(s))
-    end
-    next
-end
+_writer_pass(::_WriterThread{:snapshots}) = _writer_pass(_write_if_due, _SNAPSHOTS)
 
 # Writes `s` if it is due, then returns the `time_ns()` reading at which it is
 # next due (`typemax` once it is closed).
 function _write_if_due(s::ProgressSnapshot)
     (@atomic s.open) || return typemax(UInt64)
     _is_due(s, time_ns()) && Base.CoreLogging.with_logger(() -> _write_due_snapshot(s), s.logger)
-    next = (@atomic s.last_ns) + s.interval_ns
-    now = time_ns()
-    next > now ? next : now + _WRITER_RETRY_NS
+    _next_attempt(s)
 end
 
 """
@@ -292,7 +244,7 @@ function snapshot_progress(node::ProgressNode, path::AbstractString;
     path = abspath(path)
     tmp = joinpath(dirname(path), ".$(basename(path)).$(getpid())-$(Threads.atomic_add!(_SNAPSHOT_IDS, 1)).tmp")
     s = ProgressSnapshot(node, path, tmp, Float64(interval), round(UInt64, interval * 1e9),
-        phase_overview, ReentrantLock(), Threads.SpinLock(), Base.Event(true),
+        phase_overview, ReentrantLock(), Threads.SpinLock(), WeakKeyDict{_ProgressTrack,Nothing}(), Base.Event(true),
         Base.CoreLogging.current_logger(), time_ns(), true)
     lock(s.lock) do
         try

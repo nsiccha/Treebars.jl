@@ -151,6 +151,26 @@ function _launch_writer(w::_WriterThread)
     0
 end
 
+# Each writer services a snapshot of its registry and waits for the earliest
+# deadline. No pending work means it can sleep until the next signal.
+function _writer_pass(service!, registry::_Registry)
+    next = typemax(UInt64)
+    for observer in @atomic registry.open
+        next = min(next, service!(observer))
+    end
+    next
+end
+
+# Add instead of subtracting unsigned times: a concurrent write can set
+# last_ns to a time later than the sample supplied by the caller.
+_due_at(observer) = (@atomic observer.last_ns) + observer.interval_ns
+_is_due(observer, tick) = tick >= _due_at(observer)
+function _next_attempt(observer)
+    next = _due_at(observer)
+    now = time_ns()
+    next > now ? next : now + _WRITER_RETRY_NS
+end
+
 function _writer_loop(w::_WriterThread)
     seen = Int64(0)
     while true
