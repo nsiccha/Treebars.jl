@@ -100,7 +100,7 @@ end
     end
 end
 
-@testitem "pause=false: a live board without its Pause button" setup=[BoardFixtures, TreebarsTestImports] tags=[:unit, :board] begin
+@testitem "pause=false: a live board without its Pause button" setup=[BoardFixtures, TreebarsTestImports, StreamingFixtures] tags=[:unit, :board] begin
     let
     entries = [(; key=1, label="one", state=:running, elapsed_ms=10)]
     shown = _board_html(htmx_render_board(entries; poll_url="/jobs"))
@@ -115,7 +115,7 @@ end
     @test occursin("treebar-board-pause", htmx_ws_render_board(entries))
 
     # `ws_board` resolves it once, for every frame.
-    frames, (status, _) = capture_board_frames() do ws
+    frames, (status, _) = StreamingFixtures.capture_stream() do ws
         ws_board(ws, () -> entries; interval=0.01, until=() -> true, pause=false)
     end
     @test status === :ok

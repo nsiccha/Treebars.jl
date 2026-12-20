@@ -235,7 +235,7 @@ end
     end
 end
 
-@testitem "Viewer disclosure choices survive live replacement in a browser" tags=[:unit, :phase_overview, :render] begin
+@testitem "Viewer disclosure choices survive live replacement in a browser" setup=[BrowserFixtures] tags=[:unit, :phase_overview, :render] begin
     using Treebars, HTMXObjects
     let
         # Opt in with TREEBARS_BROWSER_TESTS=1 (needs google-chrome or chromium).
@@ -243,12 +243,9 @@ end
         # transport does — a WebSocket frame swaps its whole `<div id>`, a poll
         # swaps the poller's inner, a board update goes through the reconciler —
         # and records which nested plans are open afterwards.
-        if get(ENV, "TREEBARS_BROWSER_TESTS", "") != "1"
+        if !browser_tests_enabled()
             @test_skip true
         else
-            chrome = Sys.which("google-chrome")
-            isnothing(chrome) && (chrome = Sys.which("chromium"))
-            isnothing(chrome) && error("TREEBARS_BROWSER_TESTS=1 requires Chrome")
             html(x) = sprint(show, MIME"text/html"(), x)
             root = initialize_progress!(:state; description="Synthetic run")
             frames = String[]
@@ -303,13 +300,7 @@ end
                 document.body.appendChild(out);
             });
             """
-            dir = mktempdir()
-            file = joinpath(dir, "carry.html")
-            write(file, "<!DOCTYPE html>" * html(h.html(
-                h.head(htmx_treebar_styles(), htmx_treebar_script()),
-                h.body(Raw(frames[1]), Raw(poll), Raw(board()), h.script(Raw(driver))))))
-            profile = joinpath(dir, "profile")
-            dom = read(pipeline(`$chrome --headless=new --no-sandbox --disable-gpu --disable-dev-shm-usage --virtual-time-budget=2000 --dump-dom --user-data-dir=$profile file://$file`; stderr=devnull), String)
+            dom = treebar_dom(driver, Raw(frames[1]), Raw(poll), Raw(board()); budget_ms=2000)
             result = match(r"<pre id=\"result\">([^<]*)</pre>", dom)
             @test result !== nothing
             # ws: opened plan stays open, the newly appearing one starts closed;
@@ -359,15 +350,12 @@ end
     end
 end
 
-@testitem "Board phase overview updates without resetting inspection" tags=[:unit, :phase_overview, :board] begin
+@testitem "Board phase overview updates without resetting inspection" setup=[BrowserFixtures] tags=[:unit, :phase_overview, :board] begin
     using Treebars, HTMXObjects
     let
-        if get(ENV, "TREEBARS_BROWSER_TESTS", "") != "1"
+        if !browser_tests_enabled()
             @test_skip true
         else
-            chrome = Sys.which("google-chrome")
-            isnothing(chrome) && (chrome = Sys.which("chromium"))
-            isnothing(chrome) && error("TREEBARS_BROWSER_TESTS=1 requires Chrome")
             root = initialize_progress!(:state; description="Synthetic item")
             html(x) = sprint(show, MIME"text/html"(), x)
             entry = (; key="one", label="Item one", state=:running, node=root)
@@ -404,13 +392,7 @@ end
                 document.body.appendChild(out);
             });
             """
-            dir = mktempdir()
-            file = joinpath(dir, "overview.html")
-            write(file, "<!DOCTYPE html>" * html(h.html(
-                h.head(htmx_treebar_styles(), htmx_treebar_script()),
-                h.body(Raw(initial), h.script(Raw(driver))))))
-            profile = joinpath(dir, "profile")
-            dom = read(pipeline(`$chrome --headless=new --no-sandbox --disable-gpu --disable-dev-shm-usage --virtual-time-budget=2000 --dump-dom --user-data-dir=$profile file://$file`; stderr=devnull), String)
+            dom = treebar_dom(driver, Raw(initial); budget_ms=2000)
             result = match(r"<pre id=\"result\">([^<]*)</pre>", dom)
             @test result !== nothing
             @test result === nothing ? false : result.captures[1] == "1|1|true|true|true"

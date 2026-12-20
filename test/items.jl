@@ -1,10 +1,6 @@
 using TestItemRunner
 
-# Converted 2026-09-25 from web/src/test/{runtests,busy_retry}.jl (TestModules
-# era) to one @testitem per former top-level @testset. Item bodies are
-# byte-verbatim ex-testset bodies (deliberately NOT re-indented) except for
-# the fixes noted in the migration commit. Tags: every item carries :unit
-# plus one area tag:
+# Each item carries :unit and one area tag.
 #   :macro        @progress / @phases / @threads lowering + phase semantics
 #   :lifecycle    node init / finalize / fail / skip + state helpers
 #   :render       render_text / htmx_render / dedup / ETA / durations
@@ -16,22 +12,8 @@ using TestItemRunner
 #   :interrupt    opt-in interrupt flag (request_interrupt! / interrupt_requested)
 #   :term         Term backend lifecycle (items_term.jl; needs Term in test env)
 #
-# Every body runs inside a bare `let`: @testset scope was function-hard,
-# item top level is module-soft, and @progress-for loops mutating an outer
-# counter need the hard scope. Bodies are otherwise byte-verbatim ex-testset
-# bodies; this file is maintained by hand now (the one-shot converter is
-# gone with the TestModules-era sources). Content fixes applied at
-# conversion: 3x `counter.impl.description` "for i in ..." ->
-# "for i in 1:3" (approved readable labels, ecb68fa/0mkpm59) +1 same-shaped
-# comment; 3x dropped `; cache_type=:parallel` ctor kwarg (removed from DO
-# 2026-07-07, decision 2canrl — "drop this kwarg") +2 dropped
-# __cache_type__ inheritance lines (field removed with it); 3x multifor
-# elided labels ("for oi/di/a/b/c in ...") -> full-range labels, same
-# approved contract; 3x `app.results[k]` -> `app.results(k)` (bracket IP
-# access removed from DO — feedback_call_not_bracket); 1x `children[1]` ->
-# `only(children)` (children is now a ThreadsafeSet); 1x inline-child
-# description "InlineSub[]" -> "" (undocumented properties get no label —
-# DO's displayed=!isnothing(doc) rule).
+# The bare let blocks keep assignments in @progress loops in a local scope.
+# Test items otherwise run at module scope.
 
 @testsnippet TreebarsTestImports begin
     using Dates, Random, Test, Treebars
@@ -3346,7 +3328,7 @@ end
     end # let (restores @testset hard scope)
 end
 
-@testitem "swap listener refreshes once per swap, terminalizes on every announcement (browser)" setup=[TreebarsTestImports] tags=[:unit, :polling] begin
+@testitem "swap listener refreshes once per swap, terminalizes on every announcement (browser)" setup=[BrowserFixtures, TreebarsTestImports] tags=[:unit, :polling] begin
     let
     # Snag treebars-reancho-05fcadfc: htmx 2 announces each swap on every
     # element its answer has settled so far, all with one shared detail, so
@@ -3358,18 +3340,14 @@ end
     # the announcements differ in (detail.elt), still sees each of them: a
     # poller finishes even when its terminal content is not the first
     # element the answer or WebSocket frame settled.
-    # Opt in with TREEBARS_BROWSER_TESTS=1 (needs google-chrome or chromium,
-    # and network for htmx 2.0.8 from jsdelivr). Answers are applied with
+    # Answers are applied with
     # htmx.swap and the shared detail a request's answer carries, frames as
     # the ws extension applies them, so no request or socket leaves the page.
     # A live poller's badge sync rewrites its pause button on every refresh,
     # so that button's mutations count refreshes.
-    if get(ENV, "TREEBARS_BROWSER_TESTS", "") != "1"
+    if !browser_tests_enabled()
         @test_skip true
     else
-        chrome = Sys.which("google-chrome")
-        isnothing(chrome) && (chrome = Sys.which("chromium"))
-        isnothing(chrome) && error("TREEBARS_BROWSER_TESTS=1 requires google-chrome or chromium")
         html(x) = repr(MIME"text/html"(), x)
         ext = Base.get_extension(Treebars, :HTMXObjectsExt)
         jobs = [initialize_progress!(:state; description="Job $i", N=10) for i in 1:3]
@@ -3448,19 +3426,12 @@ end
             document.body.appendChild(out);
         }, 500);
         """
-        dir = mktempdir()
-        file = joinpath(dir, "announcements.html")
-        write(file, "<!DOCTYPE html>" * html(h.html(
-            h.head(h.meta(charset="utf-8"),
-                h.script(src="https://cdn.jsdelivr.net/npm/htmx.org@2.0.8/dist/htmx.min.js")(),
-                htmx_treebar_styles(), htmx_treebar_script()),
-            h.body(Raw.(pollers)..., h.div(id="sink")(),
-                h.table(h.tbody(h.tr([h.td(id="c$i")() for i in 0:79]...))),
-                h.div([h.div(id="f$i")() for i in 0:19]...),
-                h.template(id="done-answer")(Raw(done_answer)), h.template(id="done-frame")(Raw(done_frame)),
-                h.script(Raw(driver))))))
-        profile = joinpath(dir, "profile")
-        dom = read(pipeline(`$chrome --headless=new --no-sandbox --disable-gpu --disable-dev-shm-usage --virtual-time-budget=2000 --dump-dom --user-data-dir=$profile file://$file`; stderr=devnull), String)
+        dom = treebar_dom(driver,
+            Raw.(pollers)..., h.div(id="sink")(),
+            h.table(h.tbody(h.tr([h.td(id="c$i")() for i in 0:79]...))),
+            h.div([h.div(id="f$i")() for i in 0:19]...),
+            h.template(id="done-answer")(Raw(done_answer)), h.template(id="done-frame")(Raw(done_frame));
+            budget_ms=2000, with_htmx=true)
         result = match(r"<pre id=\"result-rows\">([^<]*)</pre>", dom)
         @test result !== nothing
         rows = Dict(first(r) => join(r[2:end], '|') for r in split.(result === nothing ? String[] : split(result.captures[1], '\n'), '|'))

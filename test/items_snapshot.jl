@@ -239,7 +239,7 @@ end
     end # let (restores @testset hard scope)
 end
 
-@testitem "a step that never yields keeps its snapshot current for an outside reader" setup=[TreebarsTestImports] tags=[:unit, :snapshot] begin
+@testitem "a step that never yields keeps its snapshot current for an outside reader" setup=[TreebarsTestImports, BusyStep] tags=[:unit, :snapshot] begin
     let
     # The run enters a phase, then stays in one step that never yields (a long
     # native call in real runs). Nothing in the tree changes during the step
@@ -268,31 +268,8 @@ end
     out = joinpath(dir, "out")
     cmd = `$(Base.julia_cmd()) --startup-file=no -t1 --project=$(Base.active_project()) -e $script`
     proc = run(pipeline(cmd; stdout=out, stderr=joinpath(dir, "err")); wait=false)
-    stamp(text) = parse(Int, match(r"\(unix (\d+)\)", text)[1])
     try
-        t0 = time()
-        while !isfile(go) && process_running(proc) && time() - t0 < 300
-            sleep(0.05)
-        end
-        @test isfile(go)
-        # Within a few intervals of the step starting, it shows as running...
-        t1 = time()
-        seen = read(path, String)
-        while !occursin("▶ long step", seen) && time() - t1 < 6
-            sleep(0.05)
-            seen = read(path, String)
-        end
-        @test occursin("▶ long step", seen)
-        @test startswith(seen, "treebars snapshot · live")
-        # ...and is written again while the step still runs.
-        later = seen
-        while stamp(later) <= stamp(seen) && time() - t1 < 7.5
-            sleep(0.1)
-            later = read(path, String)
-        end
-        @test stamp(later) > stamp(seen)
-        @test startswith(later, "treebars snapshot · live")
-        @test occursin("▶ long step", later)
+        check_live_snapshot(proc, go, path; first_by=6, next_by=7.5)
     finally
         wait(proc)
     end

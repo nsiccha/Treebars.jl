@@ -2,16 +2,11 @@
 # HTMXObjectsExt (`_polling_resolve` / `_is_unresolved_handle`) — snags
 # polling-fetchind-dd65fe41 and htmxobjects-ext-ac713279.
 #
-# NOT part of `Pkg.test("Treebars")`: it needs a cross-package environment
-# (DynamicObjects + HTMXObjects + HTTP) that Treebars does not carry as a test
-# dep, and it must LOAD the extension — `Base.get_extension` resolution is not
-# exercised by a plain `Pkg.precompile()`. Run it by hand against a env that
-# pairs Treebars with a DO generation that returns `Pending`:
+# Run separately in the provisioned test environment, which carries
+# DynamicObjects, HTMXObjects and HTTP. Loading these dependencies exercises
+# the extension and the polling protocol.
 #
-#   julia --project=<crosspkg-env> test/polling_handle_guard.jl
-#
-# Verified 2026-07-20 against DynamicObjects cff88f9 (pre-inference) +
-# HTMXObjects 8dfa703.
+#   julia --project=test test/polling_handle_guard.jl
 #
 # This test covers both handle generations without requiring Treebars to resolve
 # DynamicObjects' concrete `Pending` type while the extension is loading.

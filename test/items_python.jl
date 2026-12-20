@@ -50,54 +50,15 @@ end
     end
 end
 
-@testitem "Python snapshot writer renders exactly like render_text" setup=[TreebarsTestImports, PythonWriter] tags=[:unit, :snapshot, :python] begin
+@testitem "Python snapshot writer renders exactly like render_text" setup=[TreebarsTestImports, PythonWriter, RenderFixtures] tags=[:unit, :snapshot, :python] begin
     using JSON
     if isnothing(PYTHON)
         @test_skip "no Python 3.8+ on this machine"
     else
         let
-        # (description, N, i, message, started ms, ended ms, failed, reused, children):
-        # every lifecycle state, counters, messages, a bare wrapper whose
-        # children move up a level, and both tree joints at several depths.
-        # No node is running, so the render does not depend on the clock.
-        spec = ["Sampling", nothing, 0, "", 0, 3_725_000, false, false, [
-            ["Check density", nothing, 0, "agreement passed", 0, 1_480, false, false, []],
-            ["Compile", nothing, 0, "", nothing, 2_000, false, true, []],
-            ["Warm-up", 4, 4, "", 1_500, 62_250, false, false, [
-                ["window", 100, 100, "", 1_500, 1_599, false, false, []],
-                ["", nothing, 0, "", 1_600, 62_000, false, false, [
-                    ["hoisted", nothing, 0, "from a bare wrapper", 1_600, 1_600, false, false, []],
-                ]],
-            ]],
-            ["Sample", 400, 37, "seed 52", 62_300, 3_700_000, true, false, [
-                ["chains", 4, 2, "", 62_300, 90_061_000, true, false, []],
-            ]],
-            ["Cached draws", nothing, 0, "", 3_700_000, 3_700_010, false, true, []],
-            ["Write", nothing, 0, "", nothing, 3_725_000, false, false, []],
-            ["Plot", nothing, 0, "", nothing, nothing, false, false, []],
-        ]]
-        base = DateTime(2026, 11, 15)
-        function build(parent, s)
-            desc, N, i, msg, start, stop, failed, reused, children = s
-            node = isnothing(parent) ? initialize_progress!(:state; description=desc, N) :
-                initialize_progress!(parent; description=desc, N)
-            sp = node.impl
-            sp.i = i
-            sp.message = msg
-            sp.started_at = isnothing(start) ? nothing : base + Millisecond(start)
-            sp.finalized_at = isnothing(stop) ? nothing : base + Millisecond(stop)
-            sp.running = !isnothing(start) && isnothing(stop)
-            sp.failed = failed
-            sp.reused = reused
-            foreach(c -> build(node, c), children)
-            node
-        end
-        julia_text = render_text(build(nothing, spec))
-
-        durations = vcat(0:250, 9_900:10_100, 59_900:61_100, [3_599_999, 3_600_000, 3_660_000,
-            86_399_999, 86_400_000, 90_000_000, 604_800_000, 1_300_000_000, -5, -500, -60_000])
+        julia_text = render_text(build(nothing, SPEC))
         dir = mktempdir()
-        write(joinpath(dir, "case.json"), JSON.json((; spec, durations)))
+        write(joinpath(dir, "case.json"), JSON.json((; spec=SPEC, durations)))
         write(joinpath(dir, "render.py"), """
             import json, sys
             sys.path.insert(0, sys.argv[1])

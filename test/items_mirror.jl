@@ -525,7 +525,7 @@ end
     end
 end
 
-@testitem "a step that never yields still sends its mirror's last change to an outside reader" setup=[TreebarsTestImports, MirrorHelpers] tags=[:unit, :mirror] begin
+@testitem "a step that never yields still sends its mirror's last change to an outside reader" setup=[TreebarsTestImports, MirrorHelpers, BusyStep] tags=[:unit, :mirror] begin
     let
     # The run enters a phase, then stays in one step that never yields (a long
     # native call in real runs). The step starts less than `interval` after the
@@ -590,11 +590,7 @@ end
         end
     end
     try
-        t0 = time()
-        while !isfile(go) && process_running(proc) && time() - t0 < 300
-            sleep(0.05)
-        end
-        @test isfile(go)
+        wait_for_step(proc, go)
         # Within a few intervals of the step starting, it shows as running,
         # while the step still runs.
         t1 = time()
@@ -626,7 +622,7 @@ end
     end # let (restores @testset hard scope)
 end
 
-@testitem "a mirror whose send waits for thread 1 does not hold up snapshot files" setup=[TreebarsTestImports, MirrorHelpers] tags=[:unit, :mirror, :snapshot] begin
+@testitem "a mirror whose send waits for thread 1 does not hold up snapshot files" setup=[TreebarsTestImports, MirrorHelpers, BusyStep] tags=[:unit, :mirror, :snapshot] begin
     using Sockets
     let
     # A socket write waits for libuv's event loop, which only thread 1 runs, so
@@ -672,28 +668,8 @@ end
             apply_frame!(replica, x)
         end
     end
-    stamp(text) = parse(Int, match(r"\(unix (\d+)\)", text)[1])
     try
-        t0 = time()
-        while !isfile(go) && process_running(proc) && time() - t0 < 300
-            sleep(0.05)
-        end
-        @test isfile(go)
-        t1 = time()
-        seen = read(path, String)
-        while !occursin("▶ long step", seen) && time() - t1 < 3
-            sleep(0.05)
-            seen = read(path, String)
-        end
-        @test occursin("▶ long step", seen)
-        later = seen
-        while stamp(later) <= stamp(seen) && time() - t1 < 4.5
-            sleep(0.1)
-            later = read(path, String)
-        end
-        @test stamp(later) > stamp(seen)
-        @test startswith(later, "treebars snapshot · live")
-        @test process_running(proc)
+        check_live_snapshot(proc, go, path; first_by=3, next_by=4.5)
     finally
         wait(proc)
     end
