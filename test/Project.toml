@@ -1,6 +1,4 @@
-# Test dependencies are provisioned together by CI on Julia 1.10, which
-# does not consume [sources]. Keep these public source pins in sync with
-# .github/workflows/test.yml.
+# CI develops all [sources] together, including on Julia 1.10.
 [deps]
 PrecompileTools = "aea7be01-6a6a-4083-8856-8a6e6704d82a"
 Dates = "ade2ca70-3891-5945-98fb-dc099432e06a"
