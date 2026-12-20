@@ -116,7 +116,9 @@ end
         end
         got = client_frames(cases)
         @test [get(g, "html", get(g, "error", "")) for g in got] == expected
-        @test occursin("treebar-pill-reused", expected[1])         # the tree exercises every pill
+        # Keep a reference independent of the two renderers' shared pill data.
+        pills = [m.captures[1] for m in eachmatch(r"treebar-pill treebar-pill-([a-z]+)", expected[1])]
+        @test pills[1:5] == ["pending", "finished", "reused", "skipped", "failed"]
         @test occursin("treebar-interrupt", expected[1])
         @test occursin("Starting", expected[1]) && occursin("waiting for the file", expected[1])
         @test count(">shared<", expected[1]) == 1                  # the shared node, once

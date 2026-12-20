@@ -30,6 +30,12 @@ _page_pause_value(pause::Bool) = pause
 _page_pause_value(pause) = throw(ArgumentError(string(
     "HTMXObjects.page_progress_pause() must return true, false or nothing; got ", repr(pause))))
 
+# Both renderers use the pill labels in TreebarTexts declaration order.
+const _PILLS = map(filter(k -> startswith(string(k), "pill_"), Treebars._TEXT_NAMES)) do label
+    status = String(chopprefix(string(label), "pill_"))
+    (; status, key="show" * uppercasefirst(status), label)
+end
+
 # The words `htmx_treebar_script` writes itself — a ticking duration, the
 # badge's status mirror and pause label, the freshness notes, a board item
 # that ended, the board's Pause label, the duration units, and every word of a
@@ -40,9 +46,9 @@ _page_pause_value(pause) = throw(ArgumentError(string(
 # unchanged.
 const _CLIENT_TEXTS = (:running, :eta, :polling, :paused, :pause, :resume, :stale, :updated,
     :connection_lost, :updates_failing, :retrying, :ended, :board_pause, :board_resume,
-    :unit_ms, :unit_s, :unit_min, :unit_h, :unit_d, :unit_space, :decimal,
+    Treebars._UNIT_KEYS...,
     :done, :failed, :pending, :skipped, :reused, :reused_after, :interrupt,
-    :pill_pending, :pill_finished, :pill_reused, :pill_skipped, :pill_failed, :starting)
+    map(p -> p.label, _PILLS)..., :starting)
 
 _client_texts_json(t::TreebarTexts) =
     JSON.json(NamedTuple{_CLIENT_TEXTS}(map(n -> getfield(t, n), _CLIENT_TEXTS)))

@@ -495,7 +495,7 @@ function _localized_duration_text(ms, t::TreebarTexts)
     string(u(div(ms, 86_400_000), t.unit_d), " ", u(div(ms, 3_600_000) % 24, t.unit_h))
 end
 
-_english_units(t::TreebarTexts) =
-    (t.unit_ms, t.unit_s, t.unit_min, t.unit_h, t.unit_d, t.unit_space, t.decimal) ==
-    (_EN_TEXTS.unit_ms, _EN_TEXTS.unit_s, _EN_TEXTS.unit_min, _EN_TEXTS.unit_h, _EN_TEXTS.unit_d,
-     _EN_TEXTS.unit_space, _EN_TEXTS.decimal)
+# The client compares the same duration fields to select the English formatter.
+const _UNIT_KEYS = Tuple(k for k in _TEXT_NAMES if startswith(string(k), "unit_") || k === :decimal)
+_units(t::TreebarTexts) = map(k -> getfield(t, k), _UNIT_KEYS)
+_english_units(t::TreebarTexts) = _units(t) == _units(_EN_TEXTS)
