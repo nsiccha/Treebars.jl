@@ -28,6 +28,8 @@ htmx_treebar_script() = h.script(Raw("""
     // board) or a standalone tree rendered in another language carries its
     // own in `data-treebar-texts`, and the nearest one wins.
     var EN = $(_EN_CLIENT_TEXTS_JSON);
+    var PILLS = $(JSON.json(_PILLS));
+    var POLLER_KEYS = ['paused', 'treebarFreshness'].concat(PILLS.map(function(p){ return p.key; }));
     var parsedTexts = {};
     function textsOf(el){
         var src = el.closest('[data-treebar-texts]') || (el.querySelector && el.querySelector('[data-treebar-texts]'));
@@ -116,7 +118,7 @@ htmx_treebar_script() = h.script(Raw("""
         var p = el.parentElement;
         if (!p || !p.classList.contains('treebar-poller')) return false;
         p.classList.replace('treebar-poller', 'treebar-terminal');
-        ['paused', 'showFinished', 'showPending', 'showFailed', 'showSkipped', 'showReused', 'treebarFreshness'].forEach(function(key){
+        POLLER_KEYS.forEach(function(key){
             delete p.dataset[key];
         });
         var badge = p.querySelector(':scope > .treebar-badge');
@@ -814,17 +816,15 @@ htmx_treebar_script() = h.script(Raw("""
     // written in here.
     var PILL_ONCLICK = $(JSON.json(_pill_onclick("{key}")));
     var PILL_DEFAULTS = $(JSON.json([[replace(string(k), '_' => '-'), v] for (k, v) in pairs(_PILL_DEFAULTS)]));
-    var PILLS = [['pending', 'showPending'], ['finished', 'showFinished'], ['reused', 'showReused'],
-        ['skipped', 'showSkipped'], ['failed', 'showFailed']];
-    var STATUSES = ['pending', 'running', 'finished', 'failed', 'skipped', 'reused'];
-    var ENDED = ['finished', 'failed', 'skipped', 'reused'];
+    var STATUSES = $(JSON.json(Treebars._STATUS_NAMES));
+    var ENDED = STATUSES.filter(function(s){ return s !== 'pending' && s !== 'running'; });
     var ESCAPES = {'&': '&amp;', '"': '&quot;', "'": '&#39;', '<': '&lt;', '>': '&gt;'};
     function esc(s){ return String(s).replace(/[&"'<>]/g, function(c){ return ESCAPES[c]; }); }
     // English durations are short_duration's ("0s", "13.9s", "1h",
     // "2 days 3h"); other units take fmt's bands, as the server's
     // _duration_text does.
     var PERIODS = [[604800000, 'week'], [86400000, 'day'], [3600000, 'h'], [60000, 'm'], [1000, 's'], [1, 'ms']];
-    var UNIT_KEYS = ['unit_ms', 'unit_s', 'unit_min', 'unit_h', 'unit_d', 'unit_space', 'decimal'];
+    var UNIT_KEYS = $(JSON.json(Treebars._UNIT_KEYS));
     function tenths(ms){ return String(Math.floor(ms / 100) / 10) + 's'; }
     function shortDuration(ms){
         if (ms === 0) return '0s';
@@ -898,10 +898,12 @@ htmx_treebar_script() = h.script(Raw("""
             return '<p class="u-text-muted" aria-busy="true">' + esc(T.starting) + '</p>';
         }
         var pills = '';
+        var counts = Object.create(null);
+        kids.forEach(function(c){ counts[c.status] = (counts[c.status] || 0) + 1; });
         PILLS.forEach(function(p){
-            var n = kids.filter(function(c){ return c.status === p[0]; }).length;
-            if (n > 0) pills += '<span class="treebar-pill treebar-pill-' + p[0] + '" onclick="' +
-                esc(fill(PILL_ONCLICK, {key: p[1]})) + '">' + esc(fill(T['pill_' + p[0]], {n: n})) + '</span>';
+            var n = counts[p.status];
+            if (n > 0) pills += '<span class="treebar-pill treebar-pill-' + p.status + '" onclick="' +
+                esc(fill(PILL_ONCLICK, {key: p.key})) + '">' + esc(fill(T[p.label], {n: n})) + '</span>';
         });
         var out = '<div class="treebar-children">' + (pills ? '<div class="treebar-pills">' + pills + '</div>' : '');
         kids.forEach(function(c){

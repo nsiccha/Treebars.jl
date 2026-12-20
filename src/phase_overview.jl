@@ -1,11 +1,6 @@
 # The lifecycle representation remains authoritative. Group counters are a
 # projection updated under the phase's lock, then the group's lock. Snapshot
 # readers never acquire a phase lock while holding a group lock.
-# Column order is storage only (renderers list states explicitly): 1 pending,
-# 2 running, 3 finished, 4 failed, 5 skipped, 6 reused.
-_phase_state_index(sp::StateProgress) =
-    is_pending(sp) ? 1 : is_running(sp) ? 2 : is_failed(sp) ? 4 :
-    is_skipped(sp) ? 5 : is_reused(sp) ? 6 : 3
 
 function _record_phase_transition!(sp::StateProgress, previous)
     member = sp.phase_member
@@ -88,7 +83,7 @@ function _get_phase_group!(node, key, declarer, host, keys, labels; ancestor=not
         get!(groups, key) do
             _PhaseGroup(ReentrantLock(), ancestor, key, declarer, host, keys,
                 Union{Nothing,String}[string(label) for label in Tuple(labels)],
-                zeros(Int, length(keys), 6), 0)
+                zeros(Int, length(keys), length(_STATUS_NAMES)), 0)
         end
     end
 end

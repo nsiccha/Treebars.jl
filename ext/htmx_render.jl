@@ -362,35 +362,12 @@ function _htmx_render_children(node::ProgressNode{<:StateProgress}, t::TreebarTe
 
     states = [_render_state(c) for c in children]
     statuses = [_child_status(c, state) for (c, state) in zip(children, states)]
-    n_finished = n_failed = n_pending = n_skipped = n_reused = 0
-    for status in statuses
-        n_finished += status == "finished"
-        n_failed += status == "failed"
-        n_pending += status == "pending"
-        n_skipped += status == "skipped"
-        n_reused += status == "reused"
-    end
-
     pills = Node[]
-    if n_pending > 0
-        push!(pills, h.span(class="treebar-pill treebar-pill-pending",
-            onclick=_pill_onclick("showPending"))(_fill_text(t.pill_pending; n=n_pending)))
-    end
-    if n_finished > 0
-        push!(pills, h.span(class="treebar-pill treebar-pill-finished",
-            onclick=_pill_onclick("showFinished"))(_fill_text(t.pill_finished; n=n_finished)))
-    end
-    if n_reused > 0
-        push!(pills, h.span(class="treebar-pill treebar-pill-reused",
-            onclick=_pill_onclick("showReused"))(_fill_text(t.pill_reused; n=n_reused)))
-    end
-    if n_skipped > 0
-        push!(pills, h.span(class="treebar-pill treebar-pill-skipped",
-            onclick=_pill_onclick("showSkipped"))(_fill_text(t.pill_skipped; n=n_skipped)))
-    end
-    if n_failed > 0
-        push!(pills, h.span(class="treebar-pill treebar-pill-failed",
-            onclick=_pill_onclick("showFailed"))(_fill_text(t.pill_failed; n=n_failed)))
+    for pill in _PILLS
+        n = count(==(pill.status), statuses)
+        iszero(n) && continue
+        push!(pills, h.span(class="treebar-pill treebar-pill-$(pill.status)",
+            onclick=_pill_onclick(pill.key))(_fill_text(getfield(t, pill.label); n)))
     end
 
     keep, notes = isnothing(max_finished) ? (nothing, nothing) : _elide_finished(statuses, max_finished, t)

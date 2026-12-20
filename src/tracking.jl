@@ -57,6 +57,92 @@ function _mirrored_children(node)
 end
 const _NO_CHILDREN = ProgressNode[]
 
+# Removing an edge and stopping observation must agree about who releases
+# the child. The parent set is locked. Only the last reference needs the
+# child's lock: taking it on every removal can deadlock on opposite edges
+# of a cycle. Never hold the observer's spin lock while taking another lock.
+function _drop_edge!(owner, parent, node::ProgressNode)
+    t = _track_for(node, owner)
+    isnothing(t) && return nothing
+    handled = @lock owner.spin begin
+        if !(@atomic owner.open)
+            true
+        elseif t.refs > 1
+            _unref!(owner, parent, t, node)
+            true
+        else
+            false
+        end
+    end
+    if !handled
+        held = _lock_children(node)
+        try
+            t = _track_for(node, owner)
+            isnothing(t) && return nothing
+            gone = @lock owner.spin begin
+                (@atomic owner.open) && _unref!(owner, parent, t, node)
+            end
+            if gone
+                _detach_track!(node, t)
+                for child in _observed_children(owner, node)
+                    # Descendants lose a reference, but their own edges have
+                    # not been removed from the tree.
+                    child isa ProgressNode && _drop_edge!(owner, nothing, child)
+                end
+                return nothing
+            end
+        finally
+            _unlock_children(held)
+        end
+    end
+    # Another edge still holds this node (possibly inside a detached cycle),
+    # or shutdown has taken over. Remember it weakly until the final walk.
+    # This runs inside the parent's lock, before shutdown can pass that parent.
+    owner.unwatch[t] = nothing
+    nothing
+end
+
+function _detach_track!(node, t)
+    @atomic t.node = nothing
+    node.impl isa StateProgress && _remove_track!(node.impl, t)
+    node.children isa ThreadsafeSet && _remove_track!(node.children, t)
+    nothing
+end
+
+# After closing admission, remove exactly this observer's tracks. Capture
+# children and drop their parent's track under the same lock. A concurrent
+# detach therefore either leaves the child on the stack or queues it below.
+# Reuse one identity set across batches for shared subtrees and cycles.
+function _unwatch!(owner, root::ProgressNode)
+    seen = Base.IdSet{ProgressNode}()
+    stack = ProgressNode[root]
+    while true
+        while !isempty(stack)
+            node = pop!(stack)
+            _first_seen!(seen, node) || continue
+            held = _lock_children(node)
+            try
+                t = _track_for(node, owner)
+                isnothing(t) || _detach_track!(node, t)
+                for child in _observed_children(owner, node)
+                    child isa ProgressNode && push!(stack, child)
+                end
+            finally
+                _unlock_children(held)
+            end
+        end
+        lock(owner.unwatch) do
+            for (t, _) in owner.unwatch
+                node = @atomic t.node
+                isnothing(node) || push!(stack, node)
+            end
+            empty!(owner.unwatch)
+        end
+        isempty(stack) && break
+    end
+    nothing
+end
+
 # Structural hooks run inside the children lock; they only update tracking.
 _tracked_append(ts::Vector, x) = foreach(t -> _tracked_append(t, x), ts)
 _tracked_remove(ts::Vector, x) = foreach(t -> _tracked_remove(t, x), ts)

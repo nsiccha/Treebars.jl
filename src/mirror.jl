@@ -133,9 +133,8 @@ mutable struct ProgressMirror
     next_id::Int                      # `spin`
     ops::Vector{_Op}                  # `spin`
     dirty::Vector{_Track}             # `spin`
-    # Roots detached while shutdown walks the graph. Their caller holds a
-    # parent lock, so the shutdown task performs the traversal: `spin`.
-    unwatch::Vector{ProgressNode}
+    # Shared or detached roots the shutdown walk may no longer reach.
+    const unwatch::WeakKeyDict{_ProgressTrack,Nothing}
     # Plans of nodes that left the tree, with a node to look for their holder
     # from, and the ids of nodes that left holding plans: `spin`.
     left::Vector{Tuple{_PhaseGroup,ProgressNode}}
@@ -159,7 +158,8 @@ _mirror_source() = hash((getpid(), time_ns(), Threads.atomic_add!(_MIRROR_IDS, 1
 # ── tracking ─────────────────────────────────────────────────────────────────
 
 _track_owner(t::_Track) = t.mirror
-_track_for(node::ProgressNode, m) = _find_track(node, m, _Track)
+_track_for(node::ProgressNode, m::ProgressMirror) = _find_track(node, m, _Track)
+_observed_children(::ProgressMirror, node) = _mirrored_children(node)
 
 # `x` was added to the children of `c`'s node; called inside that children
 # lock. Holding `x`'s own children lock while deciding makes one id per node
@@ -205,56 +205,14 @@ function _adopt!(m::ProgressMirror, node::ProgressNode, container::Int)
     t
 end
 
-# `x` was removed from the children of `c`'s node; called inside that lock.
-function _mirror_remove!(m::ProgressMirror, c::_Track, x::ProgressNode)
-    # Removal still releases tracks after shutdown starts. Serialize the last
-    # reference and its release with adoption and changes below this child.
-    t = _track_for(x, m)
-    isnothing(t) && return nothing
-    handled = @lock m.spin begin
-        if !(@atomic m.open)
-            isnothing(@atomic c.node) || push!(m.unwatch, x)
-            true
-        elseif t.refs > 1
-            # No release is needed. Avoid a parent -> child lock pair here:
-            # opposite edge removals in a shared cycle must not deadlock.
-            t.refs -= 1
-            push!(m.ops, (_REMOVE, c.id, t.id))
-            true
-        else
-            false
-        end
-    end
-    handled && return _pending!(m)
-    held = _lock_children(x)
-    try
-        t = _track_for(x, m)
-        isnothing(t) && return nothing
-        gone = @lock m.spin begin
-            if !(@atomic m.open)
-                isnothing(@atomic c.node) || push!(m.unwatch, x)
-                false
-            else
-                push!(m.ops, (_REMOVE, c.id, t.id))
-                _unref!(m, t, x)
-            end
-        end
-        gone && _release!(m, t, x)
-    finally
-        _unlock_children(held)
-    end
-    _pending!(m)
-end
-_mirror_remove!(::ProgressMirror, ::_Track, ::Any) = nothing
-
 # One mirrored children set less holds `node`; `m.spin` is held. When none
 # holds it any more it has left the mirrored tree: its id is forgotten, and
 # its plan, a transient item's that finished, still moved counts on the node
 # that keeps them (found from its parent).
-function _unref!(m::ProgressMirror, t::_Track, node::ProgressNode)
+function _unref!(m::ProgressMirror, parent, t::_Track, node::ProgressNode)
+    isnothing(parent) || push!(m.ops, (_REMOVE, parent.id, t.id))
     t.refs -= 1
     t.refs == 0 || return false
-    (@atomic m.open) || return true
     push!(m.ops, (_FORGET, 0, t.id))
     sp = node.impl
     if sp isa StateProgress
@@ -265,35 +223,16 @@ function _unref!(m::ProgressMirror, t::_Track, node::ProgressNode)
     true
 end
 
-# Stop following `node`, which left the mirrored tree, and every node below it
-# that no other mirrored node holds. The track lets go of the node, so a
-# finished transient item is not kept alive by a frame still to be sent. A
-# child added concurrently is either seen here (it was tracked before the
-# children's track went) or never reported (after it). The caller holds the
-# node's children lock through track removal and the child-list read.
-function _release!(m::ProgressMirror, t::_Track, node::ProgressNode)
-    @atomic t.node = nothing
-    node.impl isa StateProgress && _remove_track!(node.impl, t)
-    node.children isa ThreadsafeSet || return nothing
-    _remove_track!(node.children, t)
-    for child in _mirrored_children(node)
-        child isa ProgressNode || continue
-        held = _lock_children(child)
-        try
-            ct = _track_for(child, m)
-            isnothing(ct) && continue
-            gone = @lock m.spin _unref!(m, ct, child)
-            gone && _release!(m, ct, child)
-        finally
-            _unlock_children(held)
-        end
-    end
-    nothing
-end
-
 # The children-set hooks (src/threadsafe.jl), inside the set's lock.
 _tracked_append(t::_Track, x) = _mirror_append!(t.mirror::ProgressMirror, t, x)
-_tracked_remove(t::_Track, x) = _mirror_remove!(t.mirror::ProgressMirror, t, x)
+function _tracked_remove(t::_Track, x::ProgressNode)
+    m = t.mirror::ProgressMirror
+    isnothing(@atomic t.node) && return nothing
+    _drop_edge!(m, t, x)
+    (@atomic m.open) && _pending!(m)
+    nothing
+end
+_tracked_remove(::_Track, ::Any) = nothing
 
 @inline function _track_changed(t::_Track)
     _track_changed(t, time_ns())
@@ -303,7 +242,7 @@ end
     (@atomic :acquire t.dirty) || _mark_dirty!(m, t)
     # Like a snapshot: the changing thread sends once the last frame is
     # `interval` old, so a run whose threads are all busy still sends.
-    tick >= (@atomic m.last_ns) + m.interval_ns && _send_due(m)
+    _is_due(m, tick) && _send_due(m)
     nothing
 end
 
@@ -332,7 +271,7 @@ end
 # drained the queue and a new change arrived while we waited for the lock.
 function _send_due_locked(m::ProgressMirror)
     (@atomic m.open) && (@atomic m.pending) &&
-        time_ns() >= (@atomic m.last_ns) + m.interval_ns && _send_or_stop(m)
+        _is_due(m, time_ns()) && _send_or_stop(m)
     nothing
 end
 
@@ -592,49 +531,10 @@ end
 _description(node::ProgressNode{<:StateProgress}) = lock(() -> node.impl.description, node.impl.lock)
 _description(node::ProgressNode) = string(typeof(node.impl))
 
-# Shutdown removes every reachable track, including cycles whose internal
-# edges keep reference counts nonzero. Remove each track and capture its
-# children under the same lock, so concurrent detach cannot hide descendants.
-function _unwatch_mirror(m::ProgressMirror, root::ProgressNode, seen)
-    stack = ProgressNode[root]
-    while !isempty(stack)
-        node = pop!(stack)
-        _first_seen!(seen, node) || continue
-        held = _lock_children(node)
-        try
-            t = _track_for(node, m)
-            if !isnothing(t)
-                @atomic t.node = nothing
-                node.impl isa StateProgress && _remove_track!(node.impl, t)
-                node.children isa ThreadsafeSet && _remove_track!(node.children, t)
-            end
-            append!(stack, _mirrored_children(node))
-        finally
-            _unlock_children(held)
-        end
-    end
-    nothing
-end
-
 function _stop!(m::ProgressMirror)
     @lock m.spin @atomic m.open = false
     m.via_sender && _registry_remove!(_MIRRORS, m)
-    seen = Base.IdSet{ProgressNode}()
-    _unwatch_mirror(m, m.root, seen)
-    # Once every followed parent has lost its track under its children lock,
-    # no structural callback can enqueue another detached root. Reuse `seen`
-    # across batches so shared/cyclic roots are visited only once.
-    while true
-        roots = @lock m.spin begin
-            roots = m.unwatch
-            m.unwatch = ProgressNode[]
-            roots
-        end
-        isempty(roots) && break
-        for root in roots
-            _unwatch_mirror(m, root, seen)
-        end
-    end
+    _unwatch!(m, m.root)
     @lock m.spin begin
         empty!(m.ops)
         empty!(m.dirty)
@@ -694,20 +594,14 @@ _writer_fallback_text(::_WriterThread{:mirrors}) =
 _mirror_sender_main(::Ptr{Cvoid}) = _writer_main(_MIRROR_SENDER)
 _writer_entry(::_WriterThread{:mirrors}) = @cfunction(_mirror_sender_main, Cvoid, (Ptr{Cvoid},))
 
-function _writer_pass(::_WriterThread{:mirrors})
-    next = typemax(UInt64)
-    for m in @atomic _MIRRORS.open
-        next = min(next, _send_if_due(m))
-    end
-    next
-end
+_writer_pass(::_WriterThread{:mirrors}) = _writer_pass(_send_if_due, _MIRRORS)
 
 # Sends `m`'s pending changes if they are due, then returns the `time_ns()`
 # reading at which they next will be (`typemax` while nothing is pending: the
 # next change signals the thread).
 function _send_if_due(m::ProgressMirror)
     (@atomic m.open) && (@atomic m.pending) || return typemax(UInt64)
-    if time_ns() >= (@atomic m.last_ns) + m.interval_ns && trylock(m.lock)
+    if _is_due(m, time_ns()) && trylock(m.lock)
         try
             @atomic m.sending = true
             Base.CoreLogging.with_logger(() -> _send_due_locked(m), m.logger)
@@ -717,9 +611,7 @@ function _send_if_due(m::ProgressMirror)
         end
     end
     (@atomic m.open) && (@atomic m.pending) || return typemax(UInt64)
-    next = (@atomic m.last_ns) + m.interval_ns
-    now = time_ns()
-    next > now ? next : now + _WRITER_RETRY_NS
+    _next_attempt(m)
 end
 
 # At exit: the sender thread stops looking at open mirrors and parks, so that
@@ -769,7 +661,7 @@ function mirror_progress(send, node::ProgressNode; interval::Real=0.05)
     m = ProgressMirror(node, send, Float64(interval), round(UInt64, interval * 1e9), _mirror_source(),
         ReentrantLock(), Threads.SpinLock(), Base.Event(true), Base.CoreLogging.current_logger(),
         _writer_running(_MIRROR_SENDER), UInt64(0), true, false, false, 0, 0,
-        _Op[], _Track[], ProgressNode[], Tuple{_PhaseGroup,ProgressNode}[], Int[], 0, IdDict{_PhaseGroup,Int}(),
+        _Op[], _Track[], WeakKeyDict{_ProgressTrack,Nothing}(), Tuple{_PhaseGroup,ProgressNode}[], Int[], 0, IdDict{_PhaseGroup,Int}(),
         Dict{Int,_PhaseGroup}(), Dict{Int,Int}(),
         Dict{Int,Tuple{Matrix{Int},Int,Vector{Union{Nothing,String}}}}(), Dict{Int,Vector{Int}}())
     lock(m.lock) do

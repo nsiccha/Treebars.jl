@@ -191,14 +191,12 @@ end
     @test collect(keys(payload)) == string.(collect(ext._CLIENT_TEXTS))
 end
 
-@testitem "Pause button texts survive HTML parsing and JavaScript execution" setup=[TreebarsTestImports] tags=[:unit, :render] begin
+@testitem "Pause button texts survive HTML parsing and JavaScript execution" setup=[BrowserFixtures, TreebarsTestImports] tags=[:unit, :render] begin
     import JSON
     using HTMXObjects: h, Raw
-    if get(ENV, "TREEBARS_BROWSER_TESTS", "") != "1"
+    if !browser_tests_enabled()
         @test_skip true
     else
-        chrome = something(Sys.which("google-chrome"), Sys.which("chromium"), "")
-        isempty(chrome) && error("TREEBARS_BROWSER_TESTS=1 requires google-chrome or chromium")
         ext = Base.get_extension(Treebars, :HTMXObjectsExt)
         words = ["Pause", "Weiter'", "Läuft \"jetzt\" \\ & < >",
                  "Grüße 🌳 \u2028\u2029", join(Char.(0:31)),
@@ -235,17 +233,11 @@ end
         page = "<!DOCTYPE html>" * repr(MIME"text/html"(), h.html(
             h.head(h.meta(charset="utf-8")),
             h.body(views..., h.pre(id="result")(), h.script(Raw(driver)))))
-        mktempdir() do dir
-            file = joinpath(dir, "pause-texts.html")
-            write(file, page)
-            profile = joinpath(dir, "profile")
-            cmd = `$chrome --headless=new --no-sandbox --disable-gpu --disable-dev-shm-usage --virtual-time-budget=1000 --dump-dom --user-data-dir=$profile file://$file`
-            dom = read(pipeline(cmd; stderr=devnull), String)
-            result = match(r"<pre id=\"result\">([^<]*)</pre>", dom)
-            @test result !== nothing
-            if result !== nothing
-                @test JSON.parse(result.captures[1]) == fill(true, 4length(words) + 1)
-            end
+        dom = browser_dom(page; budget_ms=1000)
+        result = match(r"<pre id=\"result\">([^<]*)</pre>", dom)
+        @test result !== nothing
+        if result !== nothing
+            @test JSON.parse(result.captures[1]) == fill(true, 4length(words) + 1)
         end
     end
 end

@@ -521,17 +521,13 @@ entered before being marked reused. `false` for backends without the concept
 """
 is_reused(s::StateProgress) = !isnothing(s.finalized_at) && s.reused && !s.failed
 
-# A node's lifecycle as the one word the browser side dispatches on: the
-# HTML renderer's `data-treebar-status` and a client snapshot's `status`
-# (`_client_snapshot`). Read under the node's lock.
-function _status_string(sp::StateProgress)
-    is_pending(sp) && return "pending"
-    is_running(sp) && return "running"
-    is_failed(sp) && return "failed"
-    is_skipped(sp) && return "skipped"
-    is_reused(sp) && return "reused"
-    "finished"
-end
+# One classification for phase counters, HTML and client snapshots. The names
+# follow the storage order of the phase matrix, independent of display order.
+const _STATUS_NAMES = ("pending", "running", "finished", "failed", "skipped", "reused")
+_phase_state_index(sp::StateProgress) =
+    is_pending(sp) ? 1 : is_running(sp) ? 2 : is_failed(sp) ? 4 :
+    is_skipped(sp) ? 5 : is_reused(sp) ? 6 : 3
+_status_string(sp::StateProgress) = _STATUS_NAMES[_phase_state_index(sp)]
 
 """
     duration(s)

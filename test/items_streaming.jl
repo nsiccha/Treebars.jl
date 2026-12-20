@@ -68,7 +68,7 @@ end
     @test_throws ArgumentError htmx_ws_progress(initial; url="/feed", id="")
 end
 
-@testitem "WebSocket frames hold the pill state viewers toggle" tags=[:streaming] setup=[TreebarsTestImports] begin
+@testitem "WebSocket frames hold the pill state viewers toggle" tags=[:streaming] setup=[BrowserFixtures, TreebarsTestImports] begin
     let
         html(x) = repr(MIME"text/html"(), x)
         root = initialize_progress!(:state; description="Run")
@@ -89,12 +89,9 @@ end
         # Opt in with TREEBARS_BROWSER_TESTS=1 (needs google-chrome or
         # chromium): a pill toggled on one frame still holds on the next,
         # which replaces the whole frame as the htmx ws extension does.
-        if get(ENV, "TREEBARS_BROWSER_TESTS", "") != "1"
+        if !browser_tests_enabled()
             @test_skip true
         else
-            chrome = Sys.which("google-chrome")
-            isnothing(chrome) && (chrome = Sys.which("chromium"))
-            isnothing(chrome) && error("TREEBARS_BROWSER_TESTS=1 requires Chrome")
             finalize_progress!(initialize_progress!(root; description="checked"))
             next_frame = frame()
             literal(s) = "'" * replace(s, "\\"=>"\\\\", "'"=>"\\'", "\n"=>"\\n", "</"=>"<\\/") * "'"
@@ -116,13 +113,7 @@ end
                 document.body.appendChild(out);
             });
             """
-            dir = mktempdir()
-            file = joinpath(dir, "frames.html")
-            write(file, "<!DOCTYPE html>" * html(h.html(
-                h.head(htmx_treebar_styles(), htmx_treebar_script()),
-                h.body(Raw(first_frame), h.script(Raw(driver))))))
-            profile = joinpath(dir, "profile")
-            dom = read(pipeline(`$chrome --headless=new --no-sandbox --disable-gpu --disable-dev-shm-usage --virtual-time-budget=2000 --dump-dom --user-data-dir=$profile file://$file`; stderr=devnull), String)
+            dom = treebar_dom(driver, Raw(first_frame); budget_ms=2000)
             result = match(r"<pre id=\"result\">([^<]*)</pre>", dom)
             @test result !== nothing
             # hidden, then shown on click, and still shown (toggle carried, the

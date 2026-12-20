@@ -1,18 +1,9 @@
 using TestItemRunner
 
-# Ported 2026-09-30 from the keyed-board commit's web/src/test/board.jl
-# (GitHub main 8bde866) to TestItemRunner items: one @testitem per former
-# top-level @testset. Bodies are byte-verbatim ex-testset bodies (deliberately
-# NOT re-indented) inside the `let` hard scope, except the WebSocket harness:
-# a free port bound by the active HTTP major (cf. StreamingFixtures.capture_stream)
-# instead of the original's listen/close/rebind port race. Tags: every item carries :unit
-# plus :board.
-
 @testmodule BoardFixtures begin
-using DynamicObjects, HTTP, Sockets, Treebars
+using DynamicObjects, Treebars
 
-export _BOARD_GATE, _BoardTrackTest, _board_html, _board_item_html,
-    capture_board_frames
+export _BOARD_GATE, _BoardTrackTest, _board_html, _board_item_html
 
 _board_html(node) = sprint(io -> show(io, MIME"text/html"(), node))
 
@@ -32,42 +23,6 @@ const _BOARD_GATE = Ref(Base.Event())
     __status__ = initialize_progress!(:state; description="BoardTrack")
     "Gated board work"
     gated(key) = (wait(_BOARD_GATE[]); key)
-end
-
-function capture_board_frames(run)
-    outcome = Channel{Any}(1)
-    handler = function (ws)
-        try
-            put!(outcome, (:ok, run(ws)))
-        catch err
-            put!(outcome, (:error, err))
-        end
-    end
-    # Each HTTP major binds its own free port without a close/rebind race.
-    socket = nothing
-    server, address = if isdefined(HTTP.WebSockets, :server_addr)
-        server = HTTP.WebSockets.listen!(handler, "127.0.0.1", 0)
-        server, HTTP.WebSockets.server_addr(server)
-    else
-        socket = Sockets.listen(ip"127.0.0.1", 0)
-        port = last(Sockets.getsockname(socket))
-        server = HTTP.WebSockets.listen!(handler, "127.0.0.1", port; server=socket)
-        server, "127.0.0.1:$port"
-    end
-    frames = String[]
-    try
-        HTTP.WebSockets.open("ws://$address/feed"; proxy=nothing) do ws
-            for frame in ws
-                push!(frames, String(frame))
-            end
-        end
-        timedwait(() -> isready(outcome), 10) == :ok ||
-            error("WebSocket board server did not finish after delivery ended")
-        frames, take!(outcome)
-    finally
-        close(server)
-        socket === nothing || !isopen(socket) || close(socket)
-    end
 end
 end
 
@@ -213,7 +168,7 @@ end
     end
 end
 
-@testitem "board over WebSocket pushes full snapshots" setup=[BoardFixtures, TreebarsTestImports] tags=[:unit, :board] begin
+@testitem "board over WebSocket pushes full snapshots" setup=[BoardFixtures, TreebarsTestImports, StreamingFixtures] tags=[:unit, :board] begin
     let
     frame = htmx_ws_render_board([(; key=7, label="seven", state=:running, elapsed_ms=5)];
                                  id="ws-board", poll_url="/ignored")
@@ -225,7 +180,7 @@ end
     # ws_board: calls `entries()` each round and stops after `until()`.
     rounds = Ref(0)
     entries() = (rounds[] += 1; [(; key=rounds[], label="round $(rounds[])", state=:running, elapsed_ms=0)])
-    frames, (status, _) = capture_board_frames() do ws
+    frames, (status, _) = StreamingFixtures.capture_stream() do ws
         ws_board(ws, entries; interval=0.01, until=() -> rounds[] >= 2, id="ws-board")
     end
     @test status === :ok
@@ -284,19 +239,16 @@ end
     end
 end
 
-@testitem "board reconciler keeps wrappers and terminalizes in a browser" setup=[BoardFixtures, TreebarsTestImports] tags=[:unit, :board] begin
+@testitem "board reconciler keeps wrappers and terminalizes in a browser" setup=[BrowserFixtures, BoardFixtures, TreebarsTestImports] tags=[:unit, :board] begin
     let
     # Drives the reconciler in headless Chrome, HTMXObjects-style (opt in with
     # TREEBARS_BROWSER_TESTS=1; needs google-chrome or chromium on PATH). No htmx
     # and no server: the page applies successive full snapshots through
     # `window.treebarUpdateBoard` — the entry point every transport shares — and
     # writes what it observed into #result, which `--dump-dom` returns.
-    if get(ENV, "TREEBARS_BROWSER_TESTS", "") != "1"
+    if !browser_tests_enabled()
         @test_skip true
     else
-        chrome = Sys.which("google-chrome")
-        isnothing(chrome) && (chrome = Sys.which("chromium"))
-        isnothing(chrome) && error("TREEBARS_BROWSER_TESTS=1 requires google-chrome or chromium")
 
         root = initialize_progress!(:state; description="A tree")
         finalize_progress!(initialize_progress!(root; description="loaded"))
@@ -364,20 +316,10 @@ end
           }, 2100);
         });
         """
-        page = "<!DOCTYPE html>" * _board_html(h.html(
-            h.head(h.meta(charset="utf-8"), htmx_treebar_styles(), htmx_treebar_script()),
-            h.body(htmx_render_board([run("A"; node=root), run("B")]; id="b", live=true, linger_ms=300),
-                   h.script(Raw(driver)))))
-        dir = mktempdir()
-        file = joinpath(dir, "board.html")
-        write(file, page)
-        profile = joinpath(dir, "profile")
-        cmd = `$chrome --headless=new --no-sandbox --disable-gpu --disable-dev-shm-usage --virtual-time-budget=5000 --dump-dom --user-data-dir=$profile file://$file`
-        dom = read(pipeline(cmd; stderr=devnull), String)
-        m = match(r"<pre id=\"result\">([^<]*)</pre>", dom)
-        @test m !== nothing
-        r = Dict(split(kv, '='; limit=2)[1] => split(kv, '='; limit=2)[2]
-                 for kv in split(something(m, (; captures=[""])).captures[1], ';') if occursin('=', kv))
+        dom = treebar_dom(driver,
+            htmx_render_board([run("A"; node=root), run("B")]; id="b", live=true, linger_ms=300);
+            budget_ms=5000)
+        r = browser_values(dom)
         @test get(r, "order", "") == "ACB"        # server order, C inserted mid-list
         @test get(r, "same", "") == "1"           # A's wrapper survived the update
         @test get(r, "open", "") == "1"           # …with its tree still expanded

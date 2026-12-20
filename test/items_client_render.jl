@@ -36,46 +36,9 @@ using TestItemRunner
         end
     end
     texts_attr(t) = EXT._client_texts_attr(t)
-    # A tree with fixed timestamps, as items_python.jl builds one:
-    # (description, N, i, message, started ms, ended ms, failed, reused, children).
-    base = DateTime(2026, 12, 9)
-    function build(parent, s)
-        desc, N, i, msg, start, stop, failed, reused, children = s
-        node = isnothing(parent) ? initialize_progress!(:state; description=desc, N) :
-            initialize_progress!(parent; description=desc, N)
-        sp = node.impl
-        sp.i = i
-        sp.message = msg
-        sp.started_at = isnothing(start) ? nothing : base + Millisecond(start)
-        sp.finalized_at = isnothing(stop) ? nothing : base + Millisecond(stop)
-        sp.running = !isnothing(start) && isnothing(stop)
-        sp.failed = failed
-        sp.reused = reused
-        foreach(c -> build(node, c), children)
-        node
-    end
-    # Every lifecycle state but running (no clock), counters, messages, a bare
-    # wrapper whose children move up a level, nesting, and every pill.
-    SPEC = ["Fit", nothing, 0, "", 0, 3_725_000, false, false, [
-        ["Check density", nothing, 0, "agreement passed", 0, 1_480, false, false, []],
-        ["Compile", nothing, 0, "", nothing, 2_000, false, true, []],
-        ["Warm-up", 4, 4, "", 1_500, 62_250, false, false, [
-            ["window", 100, 100, "", 1_500, 1_599, false, false, []],
-            ["", nothing, 0, "", 1_600, 62_000, false, false, [
-                ["hoisted", nothing, 0, "from a bare wrapper", 1_600, 1_600, false, false, []],
-            ]],
-        ]],
-        ["Sample", 400, 37, "seed <52> & \"more\"", 62_300, 3_700_000, true, false, [
-            ["chains", 4, 2, "", 62_300, 90_061_000, true, false, []],
-        ]],
-        ["Cached draws", nothing, 0, "", 3_700_000, 3_700_010, false, true, []],
-        ["Write", nothing, 0, "", nothing, 3_725_000, false, false, []],
-        ["Plot", nothing, 0, "", nothing, nothing, false, false, []],
-        ["Report", 3, 0, "", nothing, nothing, false, false, []],
-    ]]
 end
 
-@testitem "Client snapshots render exactly like htmx_ws_render" setup=[TreebarsTestImports, ClientRender] tags=[:unit, :render, :client] begin
+@testitem "Client snapshots render exactly like htmx_ws_render" setup=[TreebarsTestImports, ClientRender, RenderFixtures] tags=[:unit, :render, :client] begin
     if isnothing(NODE)
         @test_skip "no node on this machine"
     else
@@ -116,7 +79,9 @@ end
         end
         got = client_frames(cases)
         @test [get(g, "html", get(g, "error", "")) for g in got] == expected
-        @test occursin("treebar-pill-reused", expected[1])         # the tree exercises every pill
+        # Keep a reference independent of the two renderers' shared pill data.
+        pills = [m.captures[1] for m in eachmatch(r"treebar-pill treebar-pill-([a-z]+)", expected[1])]
+        @test pills[1:5] == ["pending", "finished", "reused", "skipped", "failed"]
         @test occursin("treebar-interrupt", expected[1])
         @test occursin("Starting", expected[1]) && occursin("waiting for the file", expected[1])
         @test count(">shared<", expected[1]) == 1                  # the shared node, once
@@ -132,16 +97,13 @@ end
     end
 end
 
-@testitem "Client snapshots: durations and ETA match the server's" setup=[TreebarsTestImports, ClientRender] tags=[:unit, :render, :client] begin
+@testitem "Client snapshots: durations and ETA match the server's" setup=[TreebarsTestImports, ClientRender, RenderFixtures] tags=[:unit, :render, :client] begin
     if isnothing(NODE)
         @test_skip "no node on this machine"
     else
         let
         # Every duration band edge, in English (short_duration) and German (the
         # ticker's bands), through whole frames of finished nodes.
-        durations = vcat(0:250, 9_900:10_100, 59_900:61_100, [3_599_999, 3_600_000, 3_660_000,
-            86_399_999, 86_400_000, 90_000_000, 604_800_000, 1_209_600_000, 1_300_000_000,
-            -5, -500, -60_000])  # negative: a clock stepped back
         root = build(nothing, ["durations", nothing, 0, "", 0, 1, false, false,
             [["d$ms", nothing, 0, "", 0, ms, false, false, []] for ms in durations]])
         cases = [(; snapshot=Treebars._client_snapshot(root, t), id="d", texts=texts_attr(t))
@@ -213,17 +175,15 @@ end
     end
 end
 
-@testitem "treebarRender updates a frame in place in a browser" setup=[TreebarsTestImports, ClientRender] tags=[:unit, :render, :client] begin
+@testitem "treebarRender updates a frame in place in a browser" setup=[BrowserFixtures, TreebarsTestImports, ClientRender] tags=[:unit, :render, :client] begin
     # Drives the script in headless Chrome (opt in with TREEBARS_BROWSER_TESTS=1;
     # needs google-chrome or chromium on PATH). No htmx and no server: the page
     # draws successive snapshots, as a Web Worker's messages would bring them,
     # and writes what it observed into #result, which `--dump-dom` returns.
-    if get(ENV, "TREEBARS_BROWSER_TESTS", "") != "1"
+    if !browser_tests_enabled()
         @test_skip true
     else
         let
-        chrome = something(Sys.which("google-chrome"), Sys.which("chromium"), Some(nothing))
-        isnothing(chrome) && error("TREEBARS_BROWSER_TESTS=1 requires google-chrome or chromium")
         # A frame the page's Julia build rendered, in German, all pending.
         planned = initialize_progress!(:state; description="Anpassung", pending=true)
         initialize_progress!(planned; description="Vorbereitung", pending=true)
@@ -293,23 +253,13 @@ end
           }, 1200);
         });
         """
-        page = "<!DOCTYPE html>" * sprint(show, MIME"text/html"(), h.html(
-            h.head(h.meta(charset="utf-8"), htmx_treebar_styles(), htmx_treebar_script()),
-            h.body(h.div(id="worker"),
-                   h.div(id="plain"), h.div(id="empty", class="treebar-ws-frame"),
-                   h.div(id="partial", class="treebar-ws-frame", data_show_finished="1", data_show_pending="0"),
-                   h.div(id="planned", Raw(htmx_ws_render(planned; id="planned-progress", texts=de))),
-                   h.script(Raw(driver)))))
-        dir = mktempdir()
-        file = joinpath(dir, "client.html")
-        write(file, page)
-        profile = joinpath(dir, "profile")
-        cmd = `$chrome --headless=new --no-sandbox --disable-gpu --disable-dev-shm-usage --virtual-time-budget=3000 --dump-dom --user-data-dir=$profile file://$file`
-        dom = read(pipeline(cmd; stderr=devnull), String)
-        m = match(r"<pre id=\"result\">([^<]*)</pre>", dom)
-        @test m !== nothing
-        r = Dict(split(kv, '='; limit=2)[1] => split(kv, '='; limit=2)[2]
-                 for kv in split(something(m, (; captures=[""])).captures[1], ';') if occursin('=', kv))
+        dom = treebar_dom(driver,
+            h.div(id="worker"),
+            h.div(id="plain"), h.div(id="empty", class="treebar-ws-frame"),
+            h.div(id="partial", class="treebar-ws-frame", data_show_finished="1", data_show_pending="0"),
+            h.div(id="planned", Raw(htmx_ws_render(planned; id="planned-progress", texts=de)));
+            budget_ms=3000)
+        r = browser_values(dom)
         @test get(r, "created", "") == "1"          # the first call puts a frame in the target
         @test get(r, "t0", "") != get(r, "t1", "")  # the clock ticks between calls
         @test get(r, "same", "") == "1"             # a later call keeps the frame…

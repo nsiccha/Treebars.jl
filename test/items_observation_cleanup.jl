@@ -31,7 +31,7 @@ using TestItemRunner
                 end
                 @test !isopen(s)
                 @test !ispath(s.tmp)
-                @test all(n -> isnothing(Treebars._snapshot_track_for(n, s)), (root, child))
+                @test all(n -> isnothing(Treebars._track_for(n, s)), (root, child))
                 @test all(n -> !isnothing(Treebars._track_for(n, survivor)), (root, child))
                 @test !(s in (@atomic Treebars._SNAPSHOTS.open))
                 close(s)
@@ -155,7 +155,7 @@ end
                 end
             end
             @test Treebars._track_for(shared, m).refs == 1
-            @test Treebars._snapshot_track_for(shared, s).refs == 1
+            @test Treebars._track_for(shared, s).refs == 1
             @test Treebars._track_for(leaf, m).refs == 1
             flush(m)
             @test length(replica.nodes) == 6
@@ -215,14 +215,49 @@ end
             @test isempty(m.unwatch)
         finally
             close(m)
-            # Keep the second observer's cycle reachable for its own close.
-            add_child!(root, a)
             close(other)
         end
+        @test all(n -> isnothing(Treebars._node_tracks(n)), (root, a, b))
     end
 end
 
-@testitem "opposite cyclic edge removals complete before and during mirror shutdown" tags=[:unit, :mirror, :observation_cleanup] begin
+@testitem "a cycle detached before or during snapshot close loses only that observer" tags=[:unit, :mirror, :snapshot, :observation_cleanup] begin
+    using Treebars
+    for during in (false, true)
+        root = initialize_progress!(:state)
+        branch = initialize_progress!(root)
+        a = initialize_progress!(branch)
+        b = initialize_progress!(a)
+        add_child!(b, a)
+        m = mirror_progress(identity, root; interval=60)
+        s = snapshot_progress(root, tempname(); interval=60)
+        try
+            if during
+                task = lock(root.children.lock) do
+                    task = @async close(s)
+                    yield()
+                    @test !isopen(s)
+                    pop!(root.children, branch)
+                    task
+                end
+                wait(task)
+            else
+                pop!(root.children, branch)
+                close(s)
+            end
+            @test all(n -> isnothing(Treebars._track_for(n, s)), (root, branch, a, b))
+            @test isempty(s.unwatch)
+            @test !isnothing(Treebars._track_for(root, m))
+            @test isnothing(Treebars._track_for(branch, m))
+        finally
+            close(s)
+            close(m)
+        end
+        @test all(n -> isnothing(Treebars._node_tracks(n)), (root, branch, a, b))
+    end
+end
+
+@testitem "opposite cyclic edge removals complete before and during mirror shutdown" tags=[:unit, :mirror, :snapshot, :observation_cleanup] begin
     # A subprocess can report a lock regression and exit without hanging the
     # test runner on the two intentionally blocked tasks or cleanup.
     program = raw"""
@@ -232,6 +267,9 @@ end
         b = initialize_progress!(a)
         add_child!(b, a)
         m = mirror_progress(_ -> nothing, root; interval=60)
+        s = snapshot_progress(root, tempname(); interval=60)
+        # On a lock regression the exit hook must not wait on a stuck task.
+        Treebars._registry_remove!(Treebars._SNAPSHOTS, s)
         go = Base.Event()
         ready = Channel{Nothing}(2)
         tasks = [@async(lock(parent.children.lock) do
@@ -244,8 +282,9 @@ end
         if stopping
             lock(root.children.lock)
             stopper = @async lock(() -> Treebars._stop!(m), m.lock)
+            snapshot_stop = @async close(s)
             yield()
-            @assert !isopen(m)
+            @assert !isopen(m) && !isopen(s)
         end
         notify(go)
         for _ in 1:10
@@ -256,11 +295,13 @@ end
         if stopping
             unlock(root.children.lock)
             wait(stopper)
+            wait(snapshot_stop)
         else
             close(m)
+            close(s)
         end
-        @assert all(n -> isnothing(Treebars._track_for(n, m)), (root, a, b))
-        @assert isempty(m.unwatch)
+        @assert all(n -> isnothing(Treebars._node_tracks(n)), (root, a, b))
+        @assert isempty(m.unwatch) && isempty(s.unwatch)
     """
     for mode in ("live", "stopping")
         cmd = `$(Base.julia_cmd()) --startup-file=no --compiled-modules=no --compile=min --project=$(dirname(Base.active_project())) -e $program $mode`

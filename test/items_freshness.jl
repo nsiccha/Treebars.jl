@@ -37,7 +37,7 @@ using TestItemRunner
     end
 end
 
-@testitem "Freshness: stale age, durable connection loss, recovery (browser)" setup=[TreebarsTestImports] tags=[:unit, :render] begin
+@testitem "Freshness: stale age, durable connection loss, recovery (browser)" setup=[BrowserFixtures, TreebarsTestImports] tags=[:unit, :render] begin
     let
     # Opt in with TREEBARS_BROWSER_TESTS=1 (needs google-chrome or chromium).
     # No htmx and no server: the page replays the events htmx 2.x and its ws
@@ -49,12 +49,9 @@ end
     # on the still-attached requester. Verified against real htmx 2.0.8 and
     # htmx-ext-ws over a live HTTP.jl server (502 blip, a killed listener,
     # an abruptly dropped socket, recovery) on 2026-10-07.
-    if get(ENV, "TREEBARS_BROWSER_TESTS", "") != "1"
+    if !browser_tests_enabled()
         @test_skip true
     else
-        chrome = Sys.which("google-chrome")
-        isnothing(chrome) && (chrome = Sys.which("chromium"))
-        isnothing(chrome) && error("TREEBARS_BROWSER_TESTS=1 requires google-chrome or chromium")
         html(x) = repr(MIME"text/html"(), x)
         ext = Base.get_extension(Treebars, :HTMXObjectsExt)
         job = initialize_progress!(:state; description="Job", N=10)
@@ -145,13 +142,7 @@ end
             document.body.appendChild(out);
         }, 11000);
         """
-        dir = mktempdir()
-        file = joinpath(dir, "freshness.html")
-        write(file, "<!DOCTYPE html>" * html(h.html(
-            h.head(h.meta(charset="utf-8"), htmx_treebar_styles(), htmx_treebar_script()),
-            h.body(body, h.script(Raw(driver))))))
-        profile = joinpath(dir, "profile")
-        dom = read(pipeline(`$chrome --headless=new --no-sandbox --disable-gpu --disable-dev-shm-usage --virtual-time-budget=12000 --dump-dom --user-data-dir=$profile file://$file`; stderr=devnull), String)
+        dom = treebar_dom(driver, body; budget_ms=12000)
         result = match(r"<pre id=\"result\">([^<]*)</pre>", dom)
         @test result !== nothing
         rows = result === nothing ? Dict{Int,Vector{String}}() :
@@ -195,21 +186,16 @@ end
     end
 end
 
-@testitem "Pushed pollers: answers, heartbeats, pause hold, loss, terminal (browser)" setup=[TreebarsTestImports] tags=[:unit, :render] begin
+@testitem "Pushed pollers: answers, heartbeats, pause hold, loss, terminal (browser)" setup=[BrowserFixtures, TreebarsTestImports] tags=[:unit, :render] begin
     let
-    # Opt in with TREEBARS_BROWSER_TESTS=1 (needs google-chrome or chromium,
-    # and network for htmx 2.0.8 from jsdelivr — the URL HTMXObjects' page
-    # shell loads by default). Real htmx runs the poller's `every 200ms`
+    # Real htmx runs the poller's `every 200ms`
     # trigger; the page records every poll the Treebars script let through
     # and then cancels it, so no request leaves the page. A push source is
     # played by calls to treebarUpdatePoller / treebarPollerLost on a fixed
     # schedule in Chrome's virtual time (which also drives Date.now).
-    if get(ENV, "TREEBARS_BROWSER_TESTS", "") != "1"
+    if !browser_tests_enabled()
         @test_skip true
     else
-        chrome = Sys.which("google-chrome")
-        isnothing(chrome) && (chrome = Sys.which("chromium"))
-        isnothing(chrome) && error("TREEBARS_BROWSER_TESTS=1 requires google-chrome or chromium")
         html(x) = repr(MIME"text/html"(), x)
         ext = Base.get_extension(Treebars, :HTMXObjectsExt)
         job = initialize_progress!(:state; description="Job", N=10)
@@ -277,15 +263,9 @@ end
             document.body.appendChild(out);
         }, 20000);
         """
-        dir = mktempdir()
-        file = joinpath(dir, "pushed.html")
-        write(file, "<!DOCTYPE html>" * html(h.html(
-            h.head(h.meta(charset="utf-8"),
-                h.script(src="https://cdn.jsdelivr.net/npm/htmx.org@2.0.8/dist/htmx.min.js")(),
-                htmx_treebar_styles(), htmx_treebar_script()),
-            h.body(Raw(answers[0]), templates..., h.template(id="done")(Raw(done)), h.script(Raw(driver))))))
-        profile = joinpath(dir, "profile")
-        dom = read(pipeline(`$chrome --headless=new --no-sandbox --disable-gpu --disable-dev-shm-usage --virtual-time-budget=21000 --dump-dom --user-data-dir=$profile file://$file`; stderr=devnull), String)
+        dom = treebar_dom(driver,
+            Raw(answers[0]), templates..., h.template(id="done")(Raw(done));
+            budget_ms=21000, with_htmx=true)
         result = match(r"<pre id=\"result-rows\">([^<]*)</pre>", dom)
         @test result !== nothing
         lines = result === nothing ? String[] : split(result.captures[1], '\n')
@@ -326,20 +306,16 @@ end
     end
 end
 
-@testitem "Pushed pollers: a poll in flight at the first push ends without an error (browser)" setup=[TreebarsTestImports] tags=[:unit, :render] begin
+@testitem "Pushed pollers: a poll in flight at the first push ends without an error (browser)" setup=[BrowserFixtures, TreebarsTestImports] tags=[:unit, :render] begin
     let
-    # Opt in with TREEBARS_BROWSER_TESTS=1 (needs google-chrome or chromium,
-    # and network for htmx 2.0.8 from jsdelivr). Real htmx runs each poller's
+    # Real htmx runs each poller's
     # `every 200ms` trigger and handles its responses; only XMLHttpRequest is
     # replaced, so each poll stays out until the schedule ends it, in Chrome's
     # virtual time. Every console.error is attributed to the poller whose
     # request caused it. The first poll of each poller leaves around 200ms.
-    if get(ENV, "TREEBARS_BROWSER_TESTS", "") != "1"
+    if !browser_tests_enabled()
         @test_skip true
     else
-        chrome = Sys.which("google-chrome")
-        isnothing(chrome) && (chrome = Sys.which("chromium"))
-        isnothing(chrome) && error("TREEBARS_BROWSER_TESTS=1 requires google-chrome or chromium")
         html(x) = repr(MIME"text/html"(), x)
         ext = Base.get_extension(Treebars, :HTMXObjectsExt)
         job = initialize_progress!(:state; description="Job", N=10)
@@ -481,15 +457,7 @@ end
             document.body.appendChild(el);
         });
         """
-        dir = mktempdir()
-        file = joinpath(dir, "late.html")
-        write(file, "<!DOCTYPE html>" * html(h.html(
-            h.head(h.meta(charset="utf-8"),
-                h.script(src="https://cdn.jsdelivr.net/npm/htmx.org@2.0.8/dist/htmx.min.js")(),
-                htmx_treebar_styles(), htmx_treebar_script()),
-            h.body(body, templates..., h.template(id="done")(Raw(done)), h.script(Raw(driver))))))
-        profile = joinpath(dir, "profile")
-        dom = read(pipeline(`$chrome --headless=new --no-sandbox --disable-gpu --disable-dev-shm-usage --virtual-time-budget=8000 --dump-dom --user-data-dir=$profile file://$file`; stderr=devnull), String)
+        dom = treebar_dom(driver, body, templates..., h.template(id="done")(Raw(done)); budget_ms=8000, with_htmx=true)
         found = match(r"<pre id=\"late-result\">([^<]*)</pre>", dom)
         @test found !== nothing
         text = found === nothing ? "" : found.captures[1]
@@ -541,21 +509,17 @@ end
     end
 end
 
-@testitem "Pushed pollers: an answer is offered to htmx:beforeSwap as a poll answer is (browser)" setup=[TreebarsTestImports] tags=[:unit, :render] begin
+@testitem "Pushed pollers: an answer is offered to htmx:beforeSwap as a poll answer is (browser)" setup=[BrowserFixtures, TreebarsTestImports] tags=[:unit, :render] begin
     import JSON
     let
-    # Opt in with TREEBARS_BROWSER_TESTS=1 (needs google-chrome or chromium,
-    # and network for htmx 2.0.8 from jsdelivr). htmx fires htmx:beforeSwap
+    # htmx fires htmx:beforeSwap
     # only for the response to a request and htmx.swap fires none, so a page's
     # swap gate or rewrite never saw a pushed answer. One poller is answered by
     # real htmx (only XMLHttpRequest is replaced), so what a pushed answer
     # offers is compared with what a poll answer offers.
-    if get(ENV, "TREEBARS_BROWSER_TESTS", "") != "1"
+    if !browser_tests_enabled()
         @test_skip true
     else
-        chrome = Sys.which("google-chrome")
-        isnothing(chrome) && (chrome = Sys.which("chromium"))
-        isnothing(chrome) && error("TREEBARS_BROWSER_TESTS=1 requires google-chrome or chromium")
         html(x) = repr(MIME"text/html"(), x)
         ext = Base.get_extension(Treebars, :HTMXObjectsExt)
         job = initialize_progress!(:state; description="Job", N=10)
@@ -713,15 +677,9 @@ end
             document.body.appendChild(el);
         });
         """
-        dir = mktempdir()
-        file = joinpath(dir, "offer.html")
-        write(file, "<!DOCTYPE html>" * html(h.html(
-            h.head(h.meta(charset="utf-8"), h.title("Page title"),
-                h.script(src="https://cdn.jsdelivr.net/npm/htmx.org@2.0.8/dist/htmx.min.js")(),
-                htmx_treebar_styles(), htmx_treebar_script()),
-            h.body(body, templates..., h.template(id="done")(Raw(done)), h.script(Raw(driver))))))
-        profile = joinpath(dir, "profile")
-        dom = read(pipeline(`$chrome --headless=new --no-sandbox --disable-gpu --disable-dev-shm-usage --virtual-time-budget=8500 --dump-dom --user-data-dir=$profile file://$file`; stderr=devnull), String)
+        dom = treebar_dom(driver,
+            body, templates..., h.template(id="done")(Raw(done));
+            budget_ms=8500, with_htmx=true, head=(h.title("Page title"),))
         found = match(r"<pre id=\"offer-result\">([^<]*)</pre>", dom)
         @test found !== nothing
         report = found === nothing ? Dict{String,Any}("rows" => Dict(), "counts" => Dict()) :
