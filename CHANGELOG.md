@@ -11,6 +11,30 @@ floor, for example `[compat] Treebars = "0.1.1"`, so an environment that pins
 an older Treebars commit is refused when it resolves instead of failing at run
 time. Changes before 0.1.1 are recorded in the git history only.
 
+## 0.1.17
+
+- Fix: `ws_progress` and the WebSocket form of `polling_fetchindex` follow a
+  node that has not started yet. Before, a pending node counted as ended: the
+  stream sent one frame and stopped, so queued work showed no live progress.
+- Fix: the WebSocket form of `polling_fetchindex` accepts `do` syntax, as
+  documented.
+- **Breaking:** the WebSocket form of `polling_fetchindex` throws when the
+  computation or `render_result` fails. Before, the error was dropped and the
+  page kept its last progress frame. A failed computation still sends its
+  failed tree first. In a `@ws` route HTMXObjects logs the error; elsewhere
+  catch it around the call.
+- **Breaking:** `ws_progress` and `htmx_ws_render` throw an `ArgumentError`
+  when no method fits their arguments, for example because HTTP or HTMXObjects
+  is not loaded. Before, they logged an error and returned `nothing`. A
+  `render` function whose result cannot be sent as a frame is an error too,
+  no longer taken for a client that left.
+- Fix: failing a node marks its pending children skipped, as finalizing it
+  does. Before, a computation that failed ahead of its first phase kept
+  showing its phases as pending. The Python writer does the same.
+- Fix: a node keeps the time it first ended. Finalizing an ended node again
+  no longer lengthens its duration or turns a skipped node into a finished
+  one. The Python writer does the same.
+
 ## 0.1.16
 
 - A waiting `mirror_progress` callback no longer holds up other mirrors when
