@@ -15,7 +15,7 @@
 # mirrors the serial child ctx (`_for_progress_expr`): every per-iteration node
 # (phase wrapper or nested @progress) detaches on finalize, so nothing
 # accumulates under concurrency. The lifecycle try/fail/finally is shared via
-# `_iterprogress_sandwich` (same helper as the serial/comprehension forms);
+# `_node_lifecycle_ast` (same helper as the serial/comprehension forms);
 # this fn differs only in loop emission (preserved macrocall + `finally`
 # increment). Shared iterator-size dispatch also permits unsized inputs with
 # Julia's :greedy scheduler, without traversing or materializing them first.
@@ -47,24 +47,8 @@ function _threads_for_progress_expr(x::Expr, ctx; description)
         description=$desc, transient=$(ctx.transient)))
     quote
         local $itr = $(progress_expr(rhs, ctx))
-        $(_iterprogress_sandwich(sub, init_expr, newcall))
-    end
-end
-
-# init → run → fail/finalize sandwich shared by the iterable @progress forms.
-# `subsym` is bound to `init_expr` (a counter ProgressNode), then
-# `run_expr` runs inside the lifecycle try/catch; its value is the block's value.
-function _iterprogress_sandwich(subsym, init_expr, run_expr)
-    quote
-        $subsym = $init_expr
-        try
-            $run_expr
-        catch _e
-            $fail_progress!($subsym, _e)
-            rethrow()
-        finally
-            $finalize_progress!($subsym)
-        end
+        $sub = $init_expr
+        $(_node_lifecycle_ast(sub, newcall))
     end
 end
 
@@ -150,7 +134,8 @@ function _iterable_progress_expr(node, itr, rhs, ctx, desc, run_expr)
     quote
         $par = $(ctx.progress)
         $itr = $(progress_expr(rhs, par_ctx))
-        $(_iterprogress_sandwich(node, init_expr, run_expr))
+        $node = $init_expr
+        $(_node_lifecycle_ast(node, run_expr))
     end
 end
 

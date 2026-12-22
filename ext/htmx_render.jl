@@ -53,38 +53,26 @@ end
 # Duration span. Carries data attrs so the client can tick running nodes locally
 # between server polls instead of waiting for the next render to advance them.
 function _duration_span(sp::_RenderState, t::TreebarTexts)
-    status = sp.status
-    text = _initial_duration_text(sp, t)
-    if status == "pending"
-        return h.span(class="treebar-duration", data_treebar_status=status)(text)
-    end
-    elapsed_ms = string(Dates.value(Millisecond(sp.elapsed)))
+    ms(::Nothing) = nothing   # no attribute
+    ms(d::Millisecond) = string(Dates.value(d))
     # data-eta-ms is present only for a running determinate node; the client
     # ticker anchors an absolute finish target from it and counts down. Absent
-    # → the span ticks up (elapsed) exactly as before.
-    e = sp.eta
-    if isnothing(e)
-        h.span(class="treebar-duration",
-            data_treebar_status=status,
-            data_elapsed_ms=elapsed_ms)(text)
-    else
-        h.span(class="treebar-duration",
-            data_treebar_status=status,
-            data_elapsed_ms=elapsed_ms,
-            data_eta_ms=string(Dates.value(Millisecond(e))))(text)
-    end
+    # → the span ticks up (elapsed).
+    h.span(class="treebar-duration",
+        data_treebar_status=sp.status,
+        data_elapsed_ms=ms(sp.status == "pending" ? nothing : sp.elapsed),
+        data_eta_ms=ms(sp.eta))(_initial_duration_text(sp, t))
 end
+# Whether a node's own row shows that span: not on an annotation line, nor on
+# a node with no row of its own.
+_shows_duration(node, sp::_RenderState) = !isnothing(sp.N) ||
+    (_isempty_text(sp.message) ? !isempty(sp.description) : !get(node.meta, :annotation, false))
 
 # Where a live region says how old its shown state is: rendered empty and
 # hidden in the region's chrome (a poller's badge panel, a live board's
 # header, each WebSocket frame); `htmx_treebar_script` fills it once the
 # region goes stale or loses its connection (see "Freshness" there).
 _freshness_span() = h.span(class="treebar-freshness", hidden=true)()
-
-# Pending-interrupt marker for a node header (see `_shows_interrupt_request`):
-# the same text `render_text` prints, so the two renderers agree.
-_interrupt_span(node::ProgressNode, t::TreebarTexts) =
-    _shows_interrupt_request(node) ? h.span(class="treebar-interrupt")(t.interrupt) : ""
 
 include("treebar_styles.jl")
 include("treebar_script.jl")
@@ -94,8 +82,6 @@ include("treebar_script.jl")
 # `phase_overview=true`, closed for `:collapsed`. `data-treebar-disclosure`
 # names the plan stably across snapshots, so `htmx_treebar_script` keeps a
 # viewer's choice when a live update replaces the overview.
-const _OVERVIEW_STATES = (:pending, :running, :finished, :reused, :failed, :skipped)
-
 _overview_state_text(t::TreebarTexts, state::Symbol) = getfield(t, Symbol("state_", state))
 
 _phase_plan_table(entry, t::TreebarTexts) =
@@ -174,13 +160,10 @@ function _htmx_render(node::ProgressNode{<:StateProgress}, t::TreebarTexts; arti
     children_node = isempty(node.children) ? "" : _htmx_render_children(node, t; scoped, seen, walk, max_finished)
     overview = _phase_overview_html(node, phase_overview, t)
     tree = begin
-        duration_node = _duration_span(sp, t)
+        duration_node = _shows_duration(node, sp) ? _duration_span(sp, t) : ""
         interrupt_node = sp.interrupt ? h.span(class="treebar-interrupt")(t.interrupt) : ""
-        pending = sp.status == "pending"
-        node_class = pending      ? "treebar-node treebar-pending" :
-                     sp.status == "skipped" ? "treebar-node treebar-skipped" :
-                     sp.status == "reused"  ? "treebar-node treebar-reused"  :
-                                    "treebar-node"
+        node_class = sp.status in ("pending", "skipped", "reused") ?
+            "treebar-node treebar-$(sp.status)" : "treebar-node"
         if !isnothing(sp.N)
             # Progress bar with counter (pending → value=0, max=N, dim)
             h.div(class=node_class)(
@@ -198,24 +181,16 @@ function _htmx_render(node::ProgressNode{<:StateProgress}, t::TreebarTexts; arti
             message = _note_text(sp.message, t)
             header_text = isempty(sp.description) ? message : "$(sp.description) $(message)"
             h.div(class=node_class)(
-                h.div(class="treebar-header")(header_text,
-                    get(node.meta, :annotation, false) ? "" : duration_node, interrupt_node),
+                h.div(class="treebar-header")(header_text, duration_node, interrupt_node),
                 children_node,
             )
         else
-            if article
-                # Nested container node
-                h.article(class=node_class)(
-                    !isempty(sp.description) ? h.header(class="treebar-header")(sp.description, duration_node, interrupt_node) : "",
-                    children_node,
-                )
-            else
-                # Nested container node
-                h.div(class=node_class)(
-                    !isempty(sp.description) ? h.div(class="treebar-header")(sp.description, duration_node, interrupt_node) : "",
-                    children_node,
-                )
-            end
+            # Nested container node
+            container, header = article ? (h.article, h.header) : (h.div, h.div)
+            container(class=node_class)(
+                isempty(sp.description) ? "" : header(class="treebar-header")(sp.description, duration_node, interrupt_node),
+                children_node,
+            )
         end
     end
     Treebars._overview_enabled(phase_overview) ? h.div(class="treebar-with-overview")(overview, tree) : tree
@@ -314,10 +289,7 @@ end
 
 # Backends without StateProgress retain their public lifecycle predicates.
 _child_status(::ProgressNode, state::_RenderState) = state.status
-_child_status(node::ProgressNode, ::Nothing) =
-    is_pending(node) ? "pending" : is_skipped(node) ? "skipped" :
-    is_reused(node) ? "reused" : is_finished(node) ? "finished" :
-    is_failed(node) ? "failed" : "running"
+_child_status(node::ProgressNode, ::Nothing) = _status_string(node)
 
 htmx_render_children(::Nothing; texts=nothing, kwargs...) =
     h.p(_texts(texts).starting; class="u-text-muted", aria_busy="true")
@@ -349,9 +321,7 @@ function _htmx_render_children(node::ProgressNode{<:StateProgress}, t::TreebarTe
     # raw children exist but every one flattens away (for example, hidden leaf
     # nodes); the caller sees a non-empty `node.children` and therefore asks us
     # to render a children section even though there is nothing visible in it.
-    if isempty(children) && (is_finished(sp) || is_failed(sp) || is_skipped(sp) || is_reused(sp))
-        return ""
-    end
+    isempty(children) && !(is_pending(sp) || is_running(sp)) && return ""
     if isempty(children) && !_isempty_text(sp.message)
         return h.div(
             h.span(_note_text(sp.message, t); class="u-text-muted"),
@@ -394,15 +364,8 @@ function _htmx_render_children(node::ProgressNode{<:StateProgress}, t::TreebarTe
     # before `8a113ed` also handled varargs quadratically (measured 10k children:
     # 36 ms / 403 MB splatted vs 9 µs as a Vector), so this matters on older pins
     # too. The same holds for every other potentially long child list here.
-    if scoped
-        h.div(; class="treebar-children", _PILL_DEFAULTS...)(
-            isempty(pills) ? "" : h.div(class="treebar-pills")(pills...),
-            rendered,
-        )
-    else
-        h.div(class="treebar-children")(
-            isempty(pills) ? "" : h.div(class="treebar-pills")(pills...),
-            rendered,
-        )
-    end
+    h.div(; class="treebar-children", (scoped ? _PILL_DEFAULTS : (;))...)(
+        isempty(pills) ? "" : h.div(class="treebar-pills")(pills...),
+        rendered,
+    )
 end

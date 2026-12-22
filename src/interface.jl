@@ -292,7 +292,8 @@ function htmx_treebar_script end
 """
     ws_progress(ws, node; interval=0.1, render=repr, wake=nothing, min_interval=0)
 
-Push live progress updates over a WebSocket until `node` finalises.
+Push live progress updates over a WebSocket until `node` finalises. A node that
+has not started yet is followed from its pending state on.
 Implementation lives in the HTTP package extension — load `HTTP` to activate
 it.
 
@@ -306,7 +307,12 @@ than at the end of `interval`, but never sooner than `min(min_interval,
 interval)` seconds after the previous frame, so a burst of notifications
 coalesces into one frame. The producer form below wakes its sender this way.
 """
-ws_progress(ws, p; kwargs...) = @error "No implementation loaded for ws_progress. Load HTTP to enable WebSocket progress."
+ws_progress(ws, p; kwargs...) = throw(ArgumentError(
+    "ws_progress: no method streams a $(typeof(p)) to a $(typeof(ws)). Load HTTP and pass a WebSocket and a :state node."))
+
+# Send one frame over a WebSocket; `false` when it could not be delivered,
+# which is how a client that left shows. The method lives in the HTTP extension.
+function _send_frame end
 
 """
     ws_progress(produce, ws; id, description=nothing, N=nothing,
@@ -383,7 +389,8 @@ like a poller's wrapper: with [`htmx_treebar_script`](@ref) on the page, a
 viewer's pill toggles (and nested phase-plan disclosures) carry over to each
 next frame with the same `id`.
 """
-htmx_ws_render(p; kwargs...) = @error "No implementation loaded for htmx_ws_render. Load HTMXObjects to enable HTML WebSocket rendering."
+htmx_ws_render(p; kwargs...) = throw(ArgumentError(
+    "htmx_ws_render: no method renders a $(typeof(p)). Load HTMXObjects and pass a progress node."))
 
 """
     htmx_render_board(entries; poll_url=nothing, poll_interval="1s",

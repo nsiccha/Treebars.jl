@@ -72,7 +72,7 @@ if _OLD_PENDING
         rendered = Ref(false)
         node = ext._polling_resolve(pending, status;
             sync=false, keep_progress=true, label="probe", poll_url="/poll",
-            poll_interval="200ms", cancel_url="", ip_ctx="ctx",
+            poll_interval="200ms", cancel_url="",
             render_result = _ -> (rendered[] = true; "done"))
         rendered[] && error("render_result received the unresolved handle")
         occursin("hx-trigger", ext.node_to_html(node)) || error("polling response has no hx-trigger")
@@ -118,7 +118,7 @@ if _OLD_PENDING
             node = Logging.with_logger(logger) do
                 ext._polling_resolve(ready, nothing;
                     sync, keep_progress=false, label="probe", poll_url="/poll",
-                    poll_interval="200ms", cancel_url="", ip_ctx="ctx.warmup",
+                    poll_interval="200ms", cancel_url="",
                     render_result = value -> (renders[] += 1; got[] = value; "rendered"))
             end
             isempty(logger.logs) || error("legal completion race emitted warning(s): $(logger.logs)")
@@ -144,7 +144,7 @@ check("unresolved Task renders polling HTML without calling render_result", () -
     rendered = Ref(false)
     node = ext._polling_resolve(t, status;
         sync=false, keep_progress=true, label="probe", poll_url="/poll",
-        poll_interval="200ms", cancel_url="", ip_ctx="ctx",
+        poll_interval="200ms", cancel_url="",
         render_result = _ -> (rendered[] = true; "done"))
     rendered[] && error("render_result received the unresolved Task")
     occursin("hx-trigger", ext.node_to_html(node)) || error("polling response has no hx-trigger")
@@ -155,17 +155,9 @@ check("duck-typed handle resolves synchronously without a concrete type", () -> 
     rendered = Ref{Any}(nothing)
     ext._polling_resolve(ProtocolPending(), nothing;
         sync=true, keep_progress=true, label=nothing, poll_url="/poll",
-        poll_interval="200ms", cancel_url="", ip_ctx="ctx",
+        poll_interval="200ms", cancel_url="",
         render_result = value -> (rendered[] = value; "done"))
     rendered[] === :resolved_value || error("rendered $(repr(rendered[]))")
-end)
-
-# --- 6. _ip_ctx renders a useful context string ---
-check("_ip_ctx is best-effort and never throws", () -> begin
-    s = ext._ip_ctx(nothing, ("modelA",), (; checkpoint=false))
-    occursin("modelA", s) || error("keys missing from: $s")
-    occursin("checkpoint", s) || error("kwargs missing from: $s")
-    println("     _ip_ctx -> ", s)
 end)
 
 # --- 7. Terminal success has no live-poller identity or transport ---
@@ -174,7 +166,7 @@ check("terminal success is visibly complete with an optional frozen record", () 
     Treebars.finalize_progress!(status)
     node = ext._polling_resolve(:done, status;
         sync=false, keep_progress=true, label="probe", poll_url="/poll",
-        poll_interval="200ms", cancel_url="", ip_ctx="ctx",
+        poll_interval="200ms", cancel_url="",
         render_result = _ -> ext.h.p("done"))
     html = ext.node_to_html(node)
     occursin("class=\"treebar-terminal\"", html) || error("terminal wrapper missing")
@@ -548,7 +540,7 @@ check("terminal wrappers carry no chrome attr", () -> begin
     Treebars.finalize_progress!(status)
     node = ext._polling_resolve(:done, status;
         sync=false, keep_progress=true, label="probe", poll_url="/poll",
-        poll_interval="200ms", cancel_url="", ip_ctx="ctx", chrome=:quiet,
+        poll_interval="200ms", cancel_url="", chrome=:quiet,
         render_result = _ -> ext.h.p("done"))
     html = ext.node_to_html(node)
     occursin("class=\"treebar-terminal\"", html) || error("terminal wrapper missing")
@@ -700,7 +692,7 @@ check("terminal faces carry no trigger to filter", () -> begin
     Treebars.finalize_progress!(status)
     node = ext._polling_resolve(:done, status;
         sync=false, keep_progress=true, label="probe", poll_url="/poll",
-        poll_interval="200ms", cancel_url="", ip_ctx="ctx",
+        poll_interval="200ms", cancel_url="",
         render_result = _ -> ext.h.p("done"))
     html = ext.node_to_html(node)
     occursin("document.hidden", html) && error("hidden filter leaked into terminal markup")

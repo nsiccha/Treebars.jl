@@ -1,22 +1,26 @@
 # Phase lifecycle and lowering for blocks, single statements and @phases.
 
-# Shared AST for the start-progress → body → fail-on-error / finalize sandwich.
-# Used by both @with_progress and _emit_phases so there's a single source of
-# truth for the per-phase lifecycle. Binds `phase_expr` to a local so it is
-# evaluated exactly once.
-function _phase_sandwich_ast(phase_expr, body_expr)
-    quote
-        local _phase = $phase_expr
-        $start_progress!(_phase)
-        try
-            $body_expr
-        catch _e
-            $fail_progress!(_phase, _e)
-            rethrow()
-        finally
-            $finalize_progress!(_phase)
-        end
+# The AST every macro form runs a node's body in: the node ends with the body,
+# failed on an exception and finished otherwise. `node` is a symbol already
+# bound to the node. Inlined, not a call to `_run_node`, so a `return` or
+# `break` in the body still acts on the user's own function or loop.
+_node_lifecycle_ast(node::Symbol, body_expr) = quote
+    try
+        $body_expr
+    catch _e
+        $fail_progress!($node, _e)
+        rethrow()
+    finally
+        $finalize_progress!($node)
     end
+end
+
+# A prepared phase is started first. Binds `phase_expr` to a local so it is
+# evaluated exactly once.
+_phase_sandwich_ast(phase_expr, body_expr) = quote
+    local _phase = $phase_expr
+    $start_progress!(_phase)
+    $(_node_lifecycle_ast(:_phase, body_expr))
 end
 
 # Single-stmt wrap (indeterminate child, runs for the duration of `body`)
@@ -27,14 +31,7 @@ function _single_stmt_progress_expr(body, label, ctx)
     quote
         $node = $initialize_progress!($(ctx.progress);
             description=$(_label_expr(label, ctx)), transient=$(ctx.transient))
-        try
-            $wrapped
-        catch _e
-            $fail_progress!($node, _e)
-            rethrow()
-        finally
-            $finalize_progress!($node)
-        end
+        $(_node_lifecycle_ast(node, wrapped))
     end
 end
 
@@ -78,14 +75,7 @@ function _block_progress_expr(block::Expr, outer_label, ctx; force_wrap=false)
             $outer = $initialize_progress!(
                 $(ctx.progress); description=$wrapper_desc, transient=$(ctx.transient),
             )
-            try
-                $inner
-            catch _e
-                $fail_progress!($outer, _e)
-                rethrow()
-            finally
-                $finalize_progress!($outer)
-            end
+            $(_node_lifecycle_ast(outer, inner))
         end
     else
         # Transparent block — phases attach directly to the current progress

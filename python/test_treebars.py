@@ -133,6 +133,28 @@ class Lifecycle(unittest.TestCase):
             self.assertEqual(root.children, (failed,))
         self.assertIn("⊘ not entered", tb.render_text(root))
 
+    def test_the_first_end_of_a_node_is_its_end(self):
+        with tb.with_progress("state", description="root") as root:
+            for end in (tb.ProgressNode._finalize, tb.ProgressNode._fail, tb.ProgressNode._reuse):
+                node = root._child("node", None, False, False)
+                end(node)
+                node._started_at, node._finalized_at, state = 1000, 3000, node.state
+                node._finalize()
+                self.assertEqual((node._started_at, node._finalized_at, node.state), (1000, 3000, state))
+            skipped = root._child("skipped", None, False, True)
+            skipped._skip()
+            skipped._finalize()
+            self.assertEqual(skipped.state, "skipped")
+            skipped._fail()
+            self.assertEqual((skipped.state, skipped.duration_ms()), ("failed", 0))
+
+    def test_a_failed_node_leaves_no_child_pending(self):
+        with tb.with_progress("state", description="root") as root:
+            node = root._child("node", None, False, False)
+            waiting = node._child("waiting", None, False, True)
+            node._fail()
+            self.assertEqual(waiting.state, "skipped")
+
     def test_successful_prepared_transients_still_detach(self):
         with tb.with_progress("state", description="root") as root:
             with tb.with_prepared_phases(root, ["finished", "reused", "skipped"],

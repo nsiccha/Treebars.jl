@@ -200,19 +200,27 @@ class ProgressNode:
             except ValueError:
                 pass
 
+    # The first end of a node is its end: ending it again leaves its times alone.
+    def _end(self):
+        if self._finalized_at is None:
+            t = _now_ms()
+            if self._started_at is None:
+                self._started_at = t
+            self._finalized_at = t
+
+    # A running child ends the way its parent did; one still waiting never runs.
+    def _end_children(self, end):
+        for child in list(self._children):
+            st = child._state()
+            if st == "running":
+                end(child)
+            elif st == "pending":
+                child._skip()
+
     def _finalize(self):
         with self._tree.lock:
-            if not (self._reused and self._finalized_at is not None):
-                t = _now_ms()
-                if self._started_at is None:
-                    self._started_at = t
-                self._finalized_at = t
-            for child in list(self._children):
-                st = child._state()
-                if st == "running":
-                    child._finalize()
-                elif st == "pending":
-                    child._skip()
+            self._end()
+            self._end_children(ProgressNode._finalize)
             # Scope cleanup also finalizes after failure. Keep that failure
             # attached, while still skipping children that never ran.
             if not self._failed:
@@ -221,14 +229,11 @@ class ProgressNode:
 
     def _fail(self):
         with self._tree.lock:
-            t = _now_ms()
             self._failed = True
-            if self._started_at is None:
-                self._started_at = t
-            self._finalized_at = t
-            for child in list(self._children):
-                if child._state() == "running":
-                    child._fail()
+            if self._started_at is None:  # it never ran, so it has no times to keep
+                self._finalized_at = None
+            self._end()
+            self._end_children(ProgressNode._fail)
             # A failed transient node stays attached, so the failure stays visible.
         self._tree.changed()
 

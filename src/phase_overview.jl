@@ -5,7 +5,7 @@
 function _record_phase_transition!(sp::StateProgress, previous)
     member = sp.phase_member
     isnothing(member) && return nothing
-    current = _phase_state_index(sp)
+    current = _state_index(sp)
     previous == current && return nothing
     group = member.group
     while !isnothing(group)
@@ -88,12 +88,9 @@ function _get_phase_group!(node, key, declarer, host, keys, labels; ancestor=not
     end
 end
 
-_phase_membership(::Nothing, i) = nothing
-_phase_membership(group::_PhaseGroup, i) = _PhaseMembership(group, i)
-
 _prepare_planned_phase(parent, ::Nothing, i; kwargs...) = prepare_progress!(parent; kwargs...)
 _prepare_planned_phase(parent, group::_PhaseGroup, i; kwargs...) =
-    prepare_progress!(parent; _phase_member=_phase_membership(group, i), kwargs...)
+    prepare_progress!(parent; _phase_member=_PhaseMembership(group, i), kwargs...)
 
 function _prepare_phase_nodes(parent, identity, keys, labels; kwargs...)
     group = _prepare_phase_group(parent, identity, keys, labels)
@@ -248,14 +245,17 @@ function _phase_overview_snapshot(nodes)
     Tuple(plans), plan_keys
 end
 
+# A phase record's counts, in the order of the matrix columns, and the order
+# both renderers show them in.
+const _COUNT_KEYS = map(Symbol, _STATUS_NAMES)
+const _OVERVIEW_STATES = (:pending, :running, :finished, :reused, :failed, :skipped)
+
 function _push_overview_plan!(plans, plan_keys, output, nested, key, parent)
     record = output[key]
     phases = Tuple(
         (; key=record.keys[i],
            label=something(record.labels[i], _phase_fallback_label(record.keys[i])),
-           pending=record.counts[i, 1], running=record.counts[i, 2],
-           finished=record.counts[i, 3], failed=record.counts[i, 4],
-           skipped=record.counts[i, 5], reused=record.counts[i, 6])
+           NamedTuple{_COUNT_KEYS}(ntuple(j -> record.counts[i, j], Val(length(_COUNT_KEYS))))...)
         for i in eachindex(record.keys))
     declarer = record.declarer
     label = if !isnothing(parent)

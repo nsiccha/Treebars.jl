@@ -279,10 +279,10 @@ end
     @test root isa ProgressNode
     @test root.impl isa StateProgress
     @test root.impl.description == "Root"
-    @test root.impl.running == true
+    @test is_running(root)
     @test isnothing(root.parent)
     finalize_progress!(root)
-    @test root.impl.running == false
+    @test !is_running(root)
     end # let (restores @testset hard scope)
 end
 
@@ -409,7 +409,6 @@ end
     root = initialize_progress!(:state; description="Root")
     fail_progress!(root)
     @test root.impl.failed == true
-    @test root.impl.running == false
     @test !isnothing(root.impl.finalized_at)
     @test is_failed(root)
     @test !is_running(root)
@@ -820,7 +819,7 @@ end
     @test length(root.children) == 1
     finalize_progress!(child)
     @test length(root.children) == 1
-    @test child.impl.running == false
+    @test !is_running(child)
     finalize_progress!(root)
     end # let (restores @testset hard scope)
 end
@@ -833,7 +832,7 @@ end
     finalize_progress!(child)
     @test length(root.children) == 0
     @test child ∉ root.children
-    @test child.impl.running == false
+    @test !is_running(child)
     # Double finalize must be a no-op (3-arg pop handles already-detached case)
     finalize_progress!(child)
     @test length(root.children) == 0
@@ -873,9 +872,9 @@ end
     let
     combo = initialize_progress!(:state, 10; description="Auto")
     parent_node = combo.parent
-    @test parent_node.impl.running == true
+    @test is_running(parent_node)
     finalize_progress!(combo)
-    @test parent_node.impl.running == false
+    @test !is_running(parent_node)
     end # let (restores @testset hard scope)
 end
 
