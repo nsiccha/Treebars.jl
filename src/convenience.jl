@@ -12,15 +12,18 @@ finished child; a failed child remains. With `parent=nothing`, the callback
 receives `nothing` and still runs normally. Use [`update_progress!`](@ref)
 inside the callback to report a counter position or message.
 """
-function with_progress(f, args...; kwargs...)
-    progress = initialize_progress!(args...; kwargs...)
+with_progress(f, args...; kwargs...) = _run_node(f, initialize_progress!(args...; kwargs...))
+
+# Call `f(node)` and end `node` with it: finished, or failed on an exception.
+# `_node_lifecycle_ast` is the same for the macros' inlined bodies.
+function _run_node(f, node)
     try
-        return f(progress)
+        return f(node)
     catch e
-        fail_progress!(progress, e)
+        fail_progress!(node, e)
         rethrow()
     finally
-        finalize_progress!(progress)
+        finalize_progress!(node)
     end
 end
 
@@ -33,14 +36,7 @@ and rethrow on error. Return the callback's value. Pair with
 """
 function with_prepared_progress(f, phase)
     start_progress!(phase)
-    try
-        return f(phase)
-    catch e
-        fail_progress!(phase, e)
-        rethrow()
-    finally
-        finalize_progress!(phase)
-    end
+    _run_node(f, phase)
 end
 
 """
@@ -120,25 +116,15 @@ progress_map(f, parent, itrs...; kwargs...) = _progress_map(f, parent, itrs, (;)
 function _progress_map(f, parent, itrs::Tuple, map_kwargs::NamedTuple;
                        description="Running...", transient=false, kwargs...)
     N = all(_has_length, itrs) ? minimum(length, itrs) : nothing
-    loop = initialize_progress!(parent, N; description, transient)
-    try
+    _run_node(initialize_progress!(parent, N; description, transient)) do loop
         map(itrs...; map_kwargs...) do xs...
             child = initialize_progress!(loop; description="", kwargs...)
             try
-                f(child, xs...)
-            catch e
-                fail_progress!(child, e)
-                rethrow()
+                _run_node(child -> f(child, xs...), child)
             finally
-                finalize_progress!(child)
                 update_progress!(loop, IncrementBy(1))
             end
         end
-    catch e
-        fail_progress!(loop, e)
-        rethrow()
-    finally
-        finalize_progress!(loop)
     end
 end
 
