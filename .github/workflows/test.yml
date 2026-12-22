@@ -84,8 +84,8 @@ jobs:
       - name: Verify selection surface
         shell: bash
         run: |
-          julia -tauto --project=test test/select.jl -- --list > test-list.log
+          julia -tauto --project=test test/select.jl --list > test-list.log
           grep -q 'test/items.jl::Concurrency stress test' test-list.log
           [ "$(wc -l < test-list.log)" -gt 60 ]
-          julia -tauto --project=test test/select.jl -- --tag=format
+          julia -tauto --project=test test/select.jl --tag=format
           julia --startup-file=no --project=test test/selection_contract.jl
