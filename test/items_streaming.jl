@@ -340,3 +340,66 @@ end
     @test is_finished(p)
     @test p.impl.i == 96
 end
+
+@testitem "ws_progress follows a node from pending to its end" tags=[:streaming] setup=[TreebarsTestImports, StreamingFixtures] begin
+    p = initialize_progress!(:state; description="Queued", pending=true)
+    # Start the work only once the client has the pending tree.
+    seen = Base.Event()
+    on_frame(frame) = occursin("data-treebar-status=\"pending\"", frame) && notify(seen)
+    frames, outcome = StreamingFixtures.capture_stream(; on_frame) do ws
+        work = Threads.@spawn begin
+            wait(seen)
+            start_progress!(p)
+            finalize_progress!(p)
+        end
+        ws_progress(ws, p; interval=0.001, render=htmx_ws_render)
+        wait(work)
+        is_finished(p)
+    end
+    @test outcome == (:ok, true)
+    @test occursin("data-treebar-status=\"finished\"", last(frames))
+
+    # A payload `send` cannot write is the caller's error, not a disconnect.
+    frames, outcome = StreamingFixtures.capture_stream() do ws
+        ws_progress(ws, p; render=htmx_render)
+    end
+    @test first(outcome) == :error
+    @test last(outcome) isa MethodError
+    @test_throws ArgumentError ws_progress(nothing, p)
+    @test_throws ArgumentError htmx_ws_render(nothing)
+end
+
+@testitem "WebSocket polling shows live work and surfaces failures" tags=[:streaming, :polling] setup=[TreebarsTestImports, StreamingFixtures] begin
+    using DynamicObjects
+    @dynamicstruct struct SocketJobs
+        gate = Base.Event()
+        "Fit $key"
+        fit(key) = begin
+            wait(gate)
+            key === :bad && error("compute failed deliberately")
+            key
+        end
+    end
+    # The computation ends once the client has a frame of its live tree.
+    function stream(render, key)
+        app = SocketJobs()
+        on_frame(frame) = occursin("treebar-ws-frame", frame) && notify(app.gate)
+        StreamingFixtures.capture_stream(; on_frame) do ws
+            polling_fetchindex(render, ws, app.fit, key; interval=0.001)
+        end
+    end
+    frames, outcome = stream(v -> h.p("result $v"), :good)
+    @test first(outcome) == :ok
+    @test occursin("Fit good", first(frames))
+    @test occursin("result good", last(frames))
+    @test !occursin("treebar-ws-frame", last(frames))
+
+    frames, outcome = stream(identity, :bad)
+    @test first(outcome) == :error
+    @test occursin("compute failed deliberately", sprint(showerror, last(outcome)))
+    @test occursin("data-treebar-status=\"failed\"", last(frames))
+
+    frames, outcome = stream(v -> error("render failed deliberately"), :good)
+    @test first(outcome) == :error
+    @test occursin("render failed deliberately", sprint(showerror, last(outcome)))
+end

@@ -160,12 +160,7 @@ function ws_board(ws::WebSocket, entries; interval=1.0, until=() -> false, texts
     while true
         stop = until()
         frame = htmx_ws_render_board(entries(); texts=t, pause=show_pause, kwargs...)
-        try
-            send(ws, frame)
-        catch
-            break   # client gone
-        end
-        stop && break
+        (_send_frame(ws, frame) && !stop) || break
         sleep(interval)
     end
     nothing

@@ -1,16 +1,3 @@
-"""
-    htmx_ws_render(node; id="treebar-progress")
-
-Default `render` function for `ws_progress` when HTMXObjects is loaded.
-Returns an HTML string with a stable `id` so the HTMX ws extension swaps by element id.
-
-Client-side:
-```html
-<div hx-ext="ws" ws-connect="/ws/progress">
-    <div id="treebar-progress"></div>
-</div>
-```
-"""
 # A WebSocket frame replaces its whole `<div id>` on every update. The frame is
 # its tree's pill scope — the tree renders unscoped below it, as under a
 # poller — and htmx_treebar_script copies a viewer's pill toggles from each
@@ -118,21 +105,14 @@ function ws_progress(produce::Function, ws::WebSocket, node::ProgressNode{<:Stat
     end
     # Render outside the send catch: serialization errors are not disconnects.
     initial = htmx_ws_render(node; id=id * "-progress", phase_overview, texts=t)
-    try
-        send(ws, initial)
-    catch err
+    if !_send_frame(ws, initial)
         connected[] = false
         close(queue)
-        @debug "ws_progress client disconnected before production" exception=(err, catch_backtrace())
     end
     producer = Threads.@spawn begin
         try
-            produce(publish, node)
-        catch err
-            fail_progress!(node, err)
-            rethrow()
+            _run_node(node -> produce(publish, node), node)
         finally
-            finalize_progress!(node)
             notify(wake)
         end
     end

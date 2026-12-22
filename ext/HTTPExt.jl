@@ -1,12 +1,26 @@
 module HTTPExt
 
 import HTTP.WebSockets: WebSocket, send
-import Treebars: ws_progress, ProgressNode, StateProgress
+import Treebars: ws_progress, _send_frame, is_pending, is_running, ProgressNode, StateProgress
+
+# Only `send` is guarded, so render before calling: an error in the caller's
+# own rendering is not a disconnect. The payload's type is part of that, since
+# `send` would fail on any other value as it does on a closed socket.
+function _send_frame(ws::WebSocket, payload::Union{AbstractString,AbstractVector{UInt8}})
+    try
+        send(ws, payload)
+        true
+    catch err
+        @debug "Treebars: the WebSocket client is gone" exception=(err, catch_backtrace())
+        false
+    end
+end
 
 """
     ws_progress(ws, node; interval=0.1, render=repr, wake=nothing, min_interval=0)
 
-Push live progress updates over a WebSocket until the node finalizes.
+Push live progress updates over a WebSocket until the node finalizes. A node
+that has not started yet is followed from its pending state on.
 
 By default sends `repr(node)`. Use `render=htmx_ws_render` for HTML output
 when HTMXObjects is loaded.
@@ -21,14 +35,13 @@ previous frame, so a burst of notifications coalesces into one frame.
 function ws_progress(ws::WebSocket, node::ProgressNode{<:StateProgress};
         interval=0.1, render=repr, wake::Union{Nothing,Base.Event}=nothing, min_interval=0)
     min_interval >= 0 || throw(ArgumentError("ws_progress min_interval must be nonnegative"))
-    while node.impl.running
-        payload = render(node)
-        try; send(ws, payload); catch; break; end
+    while is_pending(node) || is_running(node)
+        _send_frame(ws, render(node)) || return nothing
         _await_next_frame(wake, interval, min_interval)
     end
     # Send final state
-    payload = render(node)
-    try; send(ws, payload); catch; end
+    _send_frame(ws, render(node))
+    nothing
 end
 
 _await_next_frame(::Nothing, interval, min_interval) = sleep(interval)

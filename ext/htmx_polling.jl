@@ -1,3 +1,21 @@
+# Resolve the `parent=:auto` default: the request's dispatch node first (the
+# explicitly-passed `req` is the most local statement of dispatch context,
+# and it survives the spawned-task boundary that task-local storage does not
+# cross on Julia 1.10), else the ambient node `dispatch` bound, else
+# detached. The `applicable` guard keeps this inert on HTMXObjects
+# generations predating the public `dispatch_parent` accessor (and on
+# non-request `req` values): no resolve, no throw — the poller just stays
+# detached, exactly as before. The `parent isa ProgressNode` filter at the
+# attach site stays the single type gate for whatever this returns.
+function _polling_default_parent(req)
+    if req !== nothing && isdefined(HTMXObjects, :dispatch_parent) &&
+            applicable(HTMXObjects.dispatch_parent, req)
+        node = HTMXObjects.dispatch_parent(req)
+        node !== nothing && return node
+    end
+    current_dispatch_parent()
+end
+
 """
     polling_fetchindex(render_result, ip, keys...; poll_context=nothing, poll_url=nothing, label=nothing, force=false, poll_interval="200ms", cancel_url="", sync=false, keep_progress=true, error_obj=nothing, req=nothing, parent=:auto, chrome=:auto, track_job=true, texts=nothing, pause=nothing, kwargs...)
 
@@ -157,23 +175,6 @@ naturally — no custom OOB / HX-Retarget gymnastics.
   Stop button stay either way.
 - `kwargs...`: passed through to `fetchindex`
 """
-# Resolve the `parent=:auto` default: the request's dispatch node first (the
-# explicitly-passed `req` is the most local statement of dispatch context,
-# and it survives the spawned-task boundary that task-local storage does not
-# cross on Julia 1.10), else the ambient node `dispatch` bound, else
-# detached. The `applicable` guard keeps this inert on HTMXObjects
-# generations predating the public `dispatch_parent` accessor (and on
-# non-request `req` values): no resolve, no throw — the poller just stays
-# detached, exactly as before. The `parent isa ProgressNode` filter at the
-# attach site stays the single type gate for whatever this returns.
-function _polling_default_parent(req)
-    if req !== nothing && isdefined(HTMXObjects, :dispatch_parent) &&
-            applicable(HTMXObjects.dispatch_parent, req)
-        node = HTMXObjects.dispatch_parent(req)
-        node !== nothing && return node
-    end
-    current_dispatch_parent()
-end
 function polling_fetchindex(render_result, ip, keys...; poll_context=nothing, poll_url=nothing, label=nothing, force=false, poll_interval="200ms", cancel_url="", sync=false, keep_progress=true, error_obj=nothing, req=nothing, parent=:auto, chrome=:auto, track_job=true, phase_overview::Union{Bool,Symbol}=false, texts=nothing, pause=nothing, kwargs...)
     chrome in (:auto, :quiet) || throw(ArgumentError("polling_fetchindex: chrome must be :auto or :quiet, got $(repr(chrome))"))
     t = _texts(texts)
@@ -211,7 +212,7 @@ function polling_fetchindex(render_result, ip, keys...; poll_context=nothing, po
             track_job && !sync && _is_unresolved_handle(rv) &&
                 _track_job(rv, status, ip; label, req)
             _polling_resolve(rv, status; label, poll_url, poll_interval, cancel_url, render_result, sync, keep_progress,
-                             ip_ctx=_ip_ctx(ip, keys, kwargs), chrome=chrome, phase_overview, texts=t, pause=show_pause)
+                             chrome, phase_overview, texts=t, pause=show_pause)
         end
     catch err
         (keep_progress && !sync) || rethrow()
@@ -225,32 +226,18 @@ end
 # `Base.fetch`. Detect that protocol instead of resolving a concrete `Pending`
 # type while this extension module is being defined: Treebars should still load
 # when HTMXObjects changes where (or whether) it exposes DynamicObjects' handle
-# type. `Task` is the previous fetch contract and needs its own readiness test.
-#
-# `_is_handle` is the readiness-AGNOSTIC companion: does `rv` present the handle
-# protocol AT ALL? A resolved VALUE presents neither `isready` nor `fetch`; a DO
-# `Pending` (and `Task`/`Future`/`Channel`) presents both. `_is_unresolved_handle`
-# is then just "a handle that is not yet ready". The done path (below) needs the
-# agnostic form: a handle reaching it is by definition READY (every not-ready one
-# took the poll/fetch branch), and `_is_unresolved_handle` cannot see it.
+# type. A `Task` is a handle too, but has no `isready`.
 _is_handle(rv::Task) = true
 _is_handle(rv) = applicable(Base.isready, rv) && applicable(Base.fetch, rv)
 _is_unresolved_handle(rv::Task) = !istaskdone(rv)
 _is_unresolved_handle(rv) = _is_handle(rv) && !Base.isready(rv)
 
-# A READY handle reaching the done path must be RESOLVED, never rendered raw.
-# DynamicObjects chooses `Pending` from a cache snapshot, then invokes the
-# fetchindex callback. The compute may legally finish between those two events,
-# so the callback can receive a handle whose value is already ready. `_is_handle`
-# proves that the object presents the complete `isready`/`fetch` protocol; fetch
-# it silently and let only the VALUE reach `render_result`. A partial or otherwise
-# incompatible object does not satisfy that protocol and is not normalized here.
-
-# Keep the old Task contract working while DynamicObjects consumers migrate.
-_polling_resolve(rv::Task, status; sync=false, keep_progress=true, label, poll_url, poll_interval, cancel_url, render_result, ip_ctx="", chrome=:auto, phase_overview::Union{Bool,Symbol}=false, texts::TreebarTexts=_EN_TEXTS, pause::Bool=true) =
-    istaskfailed(rv) ? throw(rv.result) :
-    sync ? _polling_resolve(fetch(rv), status; sync, keep_progress, label, poll_url, poll_interval, cancel_url, render_result, ip_ctx, chrome, phase_overview, texts, pause) :
-        _polling_running(status; label, poll_url, poll_interval, cancel_url, chrome, phase_overview, texts, pause)
+# The value behind `rv`, waiting for it if need be and rethrowing its failure.
+# A READY handle must be resolved too, never rendered raw: DynamicObjects
+# chooses `Pending` from a cache snapshot, then invokes the fetchindex callback,
+# and the compute may legally finish between those two events. A partial or
+# otherwise incompatible object is not a handle and is passed on as it is.
+_resolved(rv) = _is_handle(rv) ? _resolved(fetch(rv)) : rv
 
 # Report a hand-rolled poller's in-flight compute to HTMXObjects' job ledger
 # (`HTMXObjects.track_job!`), so it shows on the runtime dashboard and job
@@ -283,42 +270,18 @@ function _track_job_label(label, status, ip)
     end
 end
 
-# Human-readable "which IP, which key" for the unresolved-handle error below.
-# Best-effort: an IP that does not expose `name`/`o` still yields a usable string.
-function _ip_ctx(ip, keys, kwargs)
-    ipname = try
-        string(HTMXObjects.DynamicObjects.name(ip))
-    catch
-        string(typeof(ip))
-    end
-    kwstr = isempty(kwargs) ? "" : "; " * join(("$k=$(repr(v))" for (k, v) in pairs(kwargs)), ", ")
-    "$ipname($(join((repr(k) for k in keys), ", "))$kwstr)"
-end
-
 # Done — already-cached or just-completed. A first-call-done response is born
 # terminal. On running-then-done the response replaces the polling inner and
 # the client terminalizes the stable wrapper in place. With keep_progress
 # (default, but not on the sync loopback), the frozen tree is appended below
 # the result in a collapsed <details>.
-function _polling_resolve(rv, status; sync=false, keep_progress=true, label, poll_url, poll_interval, cancel_url, render_result, ip_ctx="", chrome=:auto, phase_overview::Union{Bool,Symbol}=false, texts::TreebarTexts=_EN_TEXTS, pause::Bool=true)
-    if _is_unresolved_handle(rv)
-        return sync ?
-            _polling_resolve(fetch(rv), status; sync, keep_progress, label, poll_url, poll_interval, cancel_url, render_result, ip_ctx, chrome, phase_overview, texts, pause) :
-            _polling_running(status; label, poll_url, poll_interval, cancel_url, chrome, phase_overview, texts, pause)
-    end
-    # A READY handle must never reach render_result raw — resolve it here. This is
-    # the guard that `e6f140f` dropped (it deleted `_assert_resolved` and traded
-    # Pending-type dispatch for the not-ready duck-test above, which cannot see a
-    # ready handle). A compatible ready handle is a legal completion race, so it
-    # is normalized silently rather than diagnosed as package skew.
-    if _is_handle(rv)
-        return _polling_resolve(fetch(rv), status; sync, keep_progress, label, poll_url, poll_interval, cancel_url, render_result, ip_ctx, chrome, phase_overview, texts, pause)
-    end
-    body = render_result(rv)
+function _polling_resolve(rv, status; sync=false, keep_progress=true, label, poll_url, poll_interval, cancel_url, render_result, chrome=:auto, phase_overview::Union{Bool,Symbol}=false, texts::TreebarTexts=_EN_TEXTS, pause::Bool=true)
+    !sync && _is_unresolved_handle(rv) &&
+        return _polling_running(status; label, poll_url, poll_interval, cancel_url, chrome, phase_overview, texts, pause)
+    body = render_result(_resolved(rv))
     _warn_wrapped_response(body)
-    (keep_progress && !sync) ?
-        _polling_wrap(_polling_inner_done(body, _kept_progress(status, texts; open=false, phase_overview)); terminal=true) :
-        _polling_wrap(_polling_inner_done(body); terminal=true)
+    kept = keep_progress && !sync ? (_kept_progress(status, texts; open=false, phase_overview),) : ()
+    _polling_wrap(_polling_inner_done(body, kept...); terminal=true)
 end
 
 # A callback that returns a finished answer (a response, not content) has it
@@ -576,6 +539,10 @@ dispatch — but instead of returning a polling HTMX fragment, streams progress
 over `ws` via [`ws_progress`](@ref) and pushes the final rendered result as
 one last frame on completion.
 
+A failed computation sends its failed tree and is then rethrown, as a failure
+recorded by an earlier computation is; so is an error in `render_result`.
+HTMXObjects logs what a `@ws` route throws. A client that left is not an error.
+
 Producer task is NOT cancelled on client disconnect — `ws_progress` exits
 its send loop on WS error and leaves the compute alone; the in-flight compute
 runs to completion and its value lands in the IP cache, so the next visitor
@@ -608,27 +575,16 @@ function polling_fetchindex(ws::WebSocket, render_result, ip, keys...;
     progress_render(node) = htmx_ws_render(node; id, phase_overview, texts=t)
     final_html(content)   = node_to_html(h.div(; id)(content))
     fetchindex(ip, keys...; force, kwargs...) do rv, status
-        if rv isa Task
+        _is_unresolved_handle(rv) && status isa ProgressNode{<:StateProgress} &&
             ws_progress(ws, status; render=progress_render, interval)
-            istaskfailed(rv) ||
-                try; send(ws, final_html(render_result(fetch(rv)))); catch; end
-        elseif _is_unresolved_handle(rv)
-            ws_progress(ws, status; render=progress_render, interval)
-            # Block for the finished value and push the final frame. A failed
-            # compute makes `fetch` re-throw (caught here → no final frame sent).
-            try; send(ws, final_html(render_result(fetch(rv)))); catch; end
-        else
-            # A resolved VALUE, or a compatible READY handle from the legal
-            # completion race described above. Resolve the handle BEFORE the
-            # swallow-catch so its serialization can never reach the client raw.
-            val = rv
-            if _is_handle(rv)
-                val = fetch(rv)
-            end
-            try; send(ws, final_html(render_result(val))); catch; end
-        end
+        _send_frame(ws, final_html(render_result(_resolved(rv))))
+        nothing
     end
 end
+
+# `do` syntax puts the renderer before the socket.
+polling_fetchindex(render_result, ws::WebSocket, ip, keys...; kwargs...) =
+    polling_fetchindex(ws, render_result, ip, keys...; kwargs...)
 
 # Convenience: WS form with no render_result defaults to identity.
 polling_fetchindex(ws::WebSocket, ip::HTMXObjects.DynamicObjects.IndexableProperty, keys...; kwargs...) =
