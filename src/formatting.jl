@@ -27,32 +27,25 @@ canonical parts for longer durations. Subsecond values below 100 milliseconds
 retain millisecond precision; longer subminute values use tenths of a second,
 truncated rather than rounded.
 """
-function short_duration(dt::Millisecond)
-    ms = value(dt)
+function short_duration(dt)
+    ms = _duration_ms(dt)
     ms == 0 && return "0s"
     ms < 60_000 && return _short_subminute(ms)
-    _short_duration_parts(dt)
-end
-
-short_duration(dt) = _short_duration_parts(dt)
-function _short_duration_parts(dt)
-    cp = canonicalize(dt)
-    parts = cp.periods
-    isempty(parts) && return "0s"
-    # Total milliseconds — wall-clock durations are Millisecond-based, so every
-    # canonical part converts cleanly. Typed, because an untyped total reached
-    # `_short_subminute(::Any)` and its `endswith(::Any, ::String)` edge, which
-    # HTMXObjects' dependency Tables invalidates on load (todo `1w372fb`).
-    ms = sum(p -> value(convert(Millisecond, p))::Int64, parts)
-    ms < 60_000 && return _short_subminute(ms)
-    # ≥ 1 min: the two most-significant canonical parts. `parts` holds abstract
+    # ≥ 1 min: the two most-significant canonical parts. They are abstract
     # `Period`s, so an untyped `map` result leaves a method-table edge on
     # `similar(::Vector, ::Any, …)` that loading a package defining `similar`
     # methods (CategoricalArrays) invalidates, and with it every renderer that
     # formats a duration. A typed vector keeps that native code valid.
-    labels = String[_short_period(p) for p in parts]
+    labels = String[_short_period(p) for p in canonicalize(dt).periods]
     join(labels[1:min(2, length(labels))], " ")
 end
+
+# Total milliseconds — wall-clock durations are Millisecond-based, so every
+# canonical part converts cleanly. Typed, because an untyped total reached
+# `_short_subminute(::Any)` and its `endswith(::Any, ::String)` edge, which
+# HTMXObjects' dependency Tables invalidates on load (todo `1w372fb`).
+_duration_ms(dt::Millisecond) = value(dt)
+_duration_ms(dt) = sum(p -> value(convert(Millisecond, p))::Int64, canonicalize(dt).periods; init=0)
 
 ## Generic formatting utilities for progress display
 # These are general-purpose; domain-specific `short_string` methods

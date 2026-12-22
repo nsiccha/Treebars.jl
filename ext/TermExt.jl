@@ -79,35 +79,19 @@ end
 # `nothing` (or omitting it) makes a label job.
 initialize_progress!(node::TermProgressNode, N::Union{Integer,Nothing}; kwargs...) =
     initialize_progress!(node; N=Treebars._positional_N(N, kwargs), kwargs...)
-initialize_progress!(node::TermProgressNode; N::Union{Integer,Nothing}=nothing, kwargs...) =
-    _initialize_job!(node, N; kwargs...)
-
-# Initialize a child progress job with N steps
-function _initialize_job!(node::TermProgressNode, N::Integer; description="Running...", transient=false, propagates=false, key=nothing, value="", kwargs...)
-    pbar = root(node).impl
-    lock = root(node).meta.lock
-    pjob = Base.lock(lock) do
-        pjob = ProgressJob(_next_job_id(), N, description, pbar.columns, pbar.width, pbar.columns_kwargs, transient)
-        pjob.columns = [DescriptionColumn(pjob), CompletedColumn(pjob), SeparatorColumn(pjob), ProgressColumn(pjob), StringColumn(pjob, "ETA: N/A")]
+# With `N` steps, the job shows its counter; without, `description: value`.
+function initialize_progress!(node::TermProgressNode; N::Union{Integer,Nothing}=nothing, description="Running...",
+        transient=false, propagates=false, value="", kwargs...)
+    (; impl, meta) = root(node)
+    pjob = lock(meta.lock) do
+        pjob = ProgressJob(_next_job_id(), N, description, impl.columns, impl.width, impl.columns_kwargs, transient)
+        pjob.columns = isnothing(N) ?
+            [DescriptionColumn(pjob), StringColumn(pjob, string(value))] :
+            [DescriptionColumn(pjob), CompletedColumn(pjob), SeparatorColumn(pjob), ProgressColumn(pjob), StringColumn(pjob, "ETA: N/A")]
         pjob.startime = Term.Progress.now()
-        _share_lock!(pjob, lock)
-        push!(pbar.jobs, pjob)
-        _update_job!(pjob, 0)
-        pjob
-    end
-    ProgressNode(pjob, (; propagates, labels=Dict{Symbol,Any}()); parent=node)
-end
-
-# Initialize a child label job (no N, displays key:value)
-function _initialize_job!(node::TermProgressNode, ::Nothing; description="Running...", transient=false, propagates=false, key=nothing, value="", kwargs...)
-    pbar = root(node).impl
-    lock = root(node).meta.lock
-    pjob = Base.lock(lock) do
-        pjob = ProgressJob(_next_job_id(), nothing, description, pbar.columns, pbar.width, pbar.columns_kwargs, transient)
-        pjob.columns = [DescriptionColumn(pjob), StringColumn(pjob, string(value))]
-        pjob.startime = Term.Progress.now()
-        _share_lock!(pjob, lock)
-        push!(pbar.jobs, pjob)
+        _share_lock!(pjob, meta.lock)
+        push!(impl.jobs, pjob)
+        isnothing(N) || _update_job!(pjob, 0)
         pjob
     end
     ProgressNode(pjob, (; propagates, labels=Dict{Symbol,Any}()); parent=node)

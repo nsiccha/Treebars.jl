@@ -336,33 +336,18 @@ _caught_error_ex(err, error_obj, req) =
 # holds with or without the page assets; the tree keeps the single
 # surviving copy of each.
 
-# The description the poller tree renders for its own root, or `nothing`
-# when the root renders no description row (a status that is nothing,
-# non-state, or undisplayed, or a root with an empty description). Mirrors
-# `htmx_render`'s header rules — keep in lockstep.
-function _status_root_description(status)
-    status isa ProgressNode || return nothing
-    is_displayed(status) || return nothing
-    sp = status.impl
-    sp isa StateProgress || return nothing
-    return lock(sp.lock) do
-        isempty(sp.description) ? nothing : sp.description
-    end
-end
+# The row the poller tree renders for its own root, or `nothing` when that
+# root is no state node or is not displayed.
+_status_root_row(status) = nothing
+_status_root_row(status::ProgressNode{<:StateProgress}) = is_displayed(status) ? _render_state(status) : nothing
 
-# True when `htmx_render(status)` emits a `.treebar-duration` span for the
-# root itself: a counter, a non-annotation message node, or a described
-# container. Mirrors `htmx_render`'s header rules above — keep in lockstep.
+function _status_root_description(status)
+    row = _status_root_row(status)
+    isnothing(row) || isempty(row.description) ? nothing : row.description
+end
 function _root_renders_duration(status)
-    status isa ProgressNode || return false
-    is_displayed(status) || return false
-    sp = status.impl
-    sp isa StateProgress || return false
-    return lock(sp.lock) do
-        !isnothing(sp.N) && return true
-        !_isempty_text(sp.message) && return !get(status.meta, :annotation, false)
-        !isempty(sp.description)
-    end
+    row = _status_root_row(status)
+    !isnothing(row) && _shows_duration(status, row)
 end
 
 # True when the poller `label` restates the status root's description: the

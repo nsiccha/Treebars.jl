@@ -764,20 +764,9 @@ mutable struct ProgressReplica
     const host_groups::Dict{Int,Vector{Int}}   # node id => the plans it holds
 end
 
-# Replicas with an `on_interrupt`, replaced (never mutated) under `lock`, so
-# `request_interrupt!` reads them with one atomic load.
-mutable struct _ReplicaRegistry
-    @atomic open::Vector{ProgressReplica}
-    const lock::ReentrantLock
-end
-const _REPLICAS = _ReplicaRegistry(ProgressReplica[], ReentrantLock())
-
-_register!(r::ProgressReplica) = lock(_REPLICAS.lock) do
-    @atomic _REPLICAS.open = vcat(_REPLICAS.open, r)
-end
-_unregister!(r::ProgressReplica) = lock(_REPLICAS.lock) do
-    @atomic _REPLICAS.open = filter(!=(r), _REPLICAS.open)
-end
+# Replicas with an `on_interrupt`; `request_interrupt!` reads them with one
+# atomic load.
+const _REPLICAS = _Registry{ProgressReplica}()
 
 """
     progress_replica(target; on_interrupt=nothing) -> ProgressReplica
@@ -812,13 +801,13 @@ function progress_replica(target::ProgressNode{<:StateProgress}; on_interrupt=no
         Dict{Int,Set{Int}}(), Dict{Int,_PhaseGroup}(),
         IdDict{_PhaseGroup,Int}(), Dict{Int,Vector{Int}}())
     if !isnothing(on_interrupt)
-        _register!(r)
+        _registry_add!(_REPLICAS, r)
         interrupt_requested(target) && _forward_root!(r)
     end
     r
 end
 
-Base.close(r::ProgressReplica) = (_unregister!(r); nothing)
+Base.close(r::ProgressReplica) = (_registry_remove!(_REPLICAS, r); nothing)
 Base.show(io::IO, r::ProgressReplica) = print(io, "ProgressReplica(", repr(_description(r.target)),
     ", frame ", r.seq, r.final ? ", final)" : ")")
 

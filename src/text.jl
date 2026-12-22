@@ -24,13 +24,9 @@
 
 # Single-character lifecycle markers. Chosen to be visually distinct at a
 # glance in a terminal and stable under grep/assertion (`occursin("✗", …)`).
-_state_marker(node::ProgressNode) =
-    is_failed(node)   ? "✗" :
-    is_skipped(node)  ? "⊘" :
-    is_reused(node)   ? "↺" :
-    is_finished(node) ? "✓" :
-    is_pending(node)  ? "·" :
-                        "▶"
+# In the order of `_STATUS_NAMES`.
+const _STATE_MARKERS = ("·", "▶", "✓", "✗", "⊘", "↺")
+_state_marker(node::ProgressNode) = _STATE_MARKERS[_state_index(node)]
 
 # One line for one node: marker, description, counter, running message,
 # duration. Everything after the marker is optional — a bare wrapper reached
@@ -127,8 +123,7 @@ function render_text(node::ProgressNode; phase_overview::Union{Bool,Symbol}=fals
             println(io, indent, entry.caption)
             for phase in entry.plan.phases
                 println(io, indent, "  ", phase.label, ": ",
-                    join(("$(getproperty(phase, state)) $state" for state in
-                        (:pending, :running, :finished, :reused, :failed, :skipped)), " · "))
+                    join(("$(getproperty(phase, state)) $state" for state in _OVERVIEW_STATES), " · "))
             end
         end
         _print_text_tree(io, node)
