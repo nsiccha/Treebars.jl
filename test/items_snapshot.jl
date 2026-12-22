@@ -3,7 +3,7 @@ using TestItemRunner
 # Snapshot files (`snapshot_progress`, todo 17aqs53): another process follows a
 # running tree by reading one file that is replaced whole, never appended to.
 
-@testitem "snapshot_progress keeps the live tree in a file, then marks it final" setup=[TreebarsTestImports] tags=[:unit, :snapshot] begin
+@testitem "snapshot_progress keeps the live tree in a file, then marks it final" setup=[TreebarsTestImports, LiveSnapshot] tags=[:unit, :snapshot] begin
     let
     dir = mktempdir()
     path = joinpath(dir, "fit.progress")
@@ -16,7 +16,7 @@ using TestItemRunner
             @progress "Warmup"
             @progress "draws" for i in 1:5
                 sleep(0.05)
-                i == 3 && (mid[] = read(path, String))
+                i == 3 && (mid[] = read_live(path))
             end
         end
         :result
@@ -224,10 +224,11 @@ end
     using Treebars
     spin(s) = (t = time(); while time() - t < s; end)
     root = initialize_progress!(:state; description="busy")
-    snapshot_progress(root, $(repr(path)); interval=0.05)
+    s = snapshot_progress(root, $(repr(path)); interval=0.05)
     @progress root "steps" for i in 1:10
         spin(0.05)
-        i == 6 && println(split(read($(repr(path)), String), '\\n')[3])
+        # The writer holds this lock while it replaces the file.
+        i == 6 && println(split(lock(() -> read($(repr(path)), String), s.lock), '\\n')[3])
     end
     """
     cmd = `$(Base.julia_cmd()) --startup-file=no -t1 --project=$(Base.active_project()) -e $script`
@@ -239,7 +240,7 @@ end
     end # let (restores @testset hard scope)
 end
 
-@testitem "a step that never yields keeps its snapshot current for an outside reader" setup=[TreebarsTestImports, BusyStep] tags=[:unit, :snapshot] begin
+@testitem "a step that never yields keeps its snapshot current for an outside reader" setup=[TreebarsTestImports, LiveSnapshot, BusyStep] tags=[:unit, :snapshot] begin
     let
     # The run enters a phase, then stays in one step that never yields (a long
     # native call in real runs). Nothing in the tree changes during the step

@@ -223,8 +223,17 @@ class Snapshots(unittest.TestCase):
         shutil.rmtree(self.dir, ignore_errors=True)
 
     def read(self):
-        with open(self.path, encoding="utf-8") as f:
-            return f.read()
+        # On Windows the open is refused in the instant the writer replaces the
+        # file, the counterpart of the refused os.replace the writer retries.
+        tries = 5 if os.name == "nt" else 1
+        for attempt in range(1, tries + 1):
+            try:
+                with open(self.path, encoding="utf-8") as f:
+                    return f.read()
+            except PermissionError:
+                if attempt == tries:
+                    raise
+                time.sleep(0.02)
 
     def test_live_then_final(self):
         with tb.with_progress("state", description="Sampling", snapshot=self.path, interval=0.05) as root:
