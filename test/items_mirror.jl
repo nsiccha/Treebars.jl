@@ -622,7 +622,7 @@ end
     end # let (restores @testset hard scope)
 end
 
-@testitem "a mirror whose send waits for thread 1 does not hold up snapshot files" setup=[TreebarsTestImports, MirrorHelpers, BusyStep] tags=[:unit, :mirror, :snapshot] begin
+@testitem "a mirror whose send waits for thread 1 does not hold up snapshot files" setup=[TreebarsTestImports, MirrorHelpers, LiveSnapshot, BusyStep] tags=[:unit, :mirror, :snapshot] begin
     using Sockets
     let
     # A socket write waits for libuv's event loop, which only thread 1 runs, so

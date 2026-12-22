@@ -43,6 +43,24 @@ using TestItemRunner
         -5, -500, -60_000])  # negative: a clock stepped back
 end
 
+# Read a snapshot file its writer may be replacing. On Windows the open is
+# refused in the instant of the rename, the counterpart of the refused rename
+# that `_replace_file` tries again. Any other error is a real one.
+@testsnippet LiveSnapshot begin
+    function read_live(path)
+        tries = Sys.iswindows() ? 5 : 1
+        for attempt in 1:tries
+            try
+                return read(path, String)
+            catch err
+                refused = err isa SystemError && err.errnum == Libc.EACCES
+                refused && attempt < tries || rethrow()
+                sleep(0.02)
+            end
+        end
+    end
+end
+
 # In the single-threaded child, the go file marks entry into a non-yielding
 # step. Keep compilation and startup out of the deadlines for live updates.
 @testsnippet BusyStep begin
@@ -51,21 +69,22 @@ end
         isfile(go) || error("Child did not enter the long step")
     end
 
+    # Needs the LiveSnapshot setup too.
     function check_live_snapshot(proc, go, path; first_by, next_by)
         stamp(text) = parse(Int, match(r"\(unix (\d+)\)", text)[1])
         wait_for_step(proc, go)
         start = time()
-        seen = read(path, String)
+        seen = read_live(path)
         while !occursin("▶ long step", seen) && time() - start < first_by
             sleep(0.05)
-            seen = read(path, String)
+            seen = read_live(path)
         end
         @test occursin("▶ long step", seen)
         @test startswith(seen, "treebars snapshot · live")
         later = seen
         while stamp(later) <= stamp(seen) && time() - start < next_by
             sleep(0.1)
-            later = read(path, String)
+            later = read_live(path)
         end
         @test stamp(later) > stamp(seen)
         @test startswith(later, "treebars snapshot · live")
