@@ -5,7 +5,7 @@
 function _record_phase_transition!(sp::StateProgress, previous)
     member = sp.phase_member
     isnothing(member) && return nothing
-    current = _phase_state_index(sp)
+    current = _state_index(sp)
     previous == current && return nothing
     group = member.group
     while !isnothing(group)

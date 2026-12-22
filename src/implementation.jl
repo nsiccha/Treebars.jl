@@ -177,10 +177,6 @@ function update_progress!(node::ProgressNode, i; kwargs...)
     _update_labels!(node; kwargs...)
 end
 update_progress!(node::ProgressNode, ::Nothing; kwargs...) = _update_labels!(node; kwargs...)
-function update_progress!(node::ProgressNode, msg::AbstractString; kwargs...)
-    update_progress!(node.impl, msg)
-    _update_labels!(node; kwargs...)
-end
 
 # Handle kwargs as labeled child nodes (like WarmupHMC's labels pattern)
 function _update_labels!(node::ProgressNode; kwargs...)
@@ -214,40 +210,45 @@ function _update_labels!(node::ProgressNode; kwargs...)
     node
 end
 
-function fail_progress!(node::ProgressNode, args...; kwargs...)
-    fail_progress!(node.impl, args...; kwargs...)
-    # collect() snapshot — a child failing may mutate node.children mid-walk
+# What a node's end does to the nodes around it, shared by every way to end.
+#
+# Children end with their parent. A running child ends the way `end!` says. A
+# child still waiting to start never will: skipping it stops an ended parent
+# from hanging over `·` pending children for good.
+function _end_children!(end!, node::ProgressNode)
+    # `children` iterates a snapshot: a transient child detaches itself mid-walk.
     for child in node.children
-        isrunning(child) && fail_progress!(child, args...; kwargs...)
+        if isrunning(child)
+            end!(child)
+        elseif is_pending(child)
+            skip_progress!(child)
+        end
     end
-    propagates_finalization(node) && !isnothing(node.parent) && isrunning(node.parent) && fail_progress!(node.parent, args...; kwargs...)
+end
+_end_parent!(end!, node::ProgressNode) =
+    propagates_finalization(node) && !isnothing(node.parent) && isrunning(node.parent) && end!(node.parent)
+_detach_transient!(node::ProgressNode) =
+    istransient(node) && !isnothing(node.parent) && pop!(node.parent.children, node, nothing)
+
+function fail_progress!(node::ProgressNode, args...; kwargs...)
+    fail! = n -> fail_progress!(n, args...; kwargs...)
+    fail_progress!(node.impl, args...; kwargs...)
+    _end_children!(fail!, node)
+    _end_parent!(fail!, node)
     # Intentional asymmetry with finalize_progress!: failed transient nodes stay
     # pinned to their parent so htmx_render_children's "N failed" pill can show
     # them until the user retries (which clears the DO cache entry).
+    nothing
 end
 
 function finalize_progress!(node::ProgressNode)
     finalize_progress!(node.impl)
-    # collect() snapshot — a transient child detaches itself mid-walk
-    for child in node.children
-        if isrunning(child)
-            finalize_progress!(child)
-        elseif is_pending(child)
-            # This node is done, so a child still waiting to start never will.
-            # Terminating it as skipped is what stops a ✓ parent from hanging
-            # over `·` pending children on a request that completed minutes ago
-            # — the shape a bypassed phase left behind before `skip_progress!`
-            # existed. Covers every hand-rolled `prepare_progress!` caller, not
-            # just the two phase macros.
-            skip_progress!(child)
-        end
-    end
-    propagates_finalization(node) && !isnothing(node.parent) && isrunning(node.parent) && finalize_progress!(node.parent)
-    # Wrappers finalize in `finally`, including after `fail_progress!`.
-    # Keep the failed node visible while still cleaning up pending children.
-    if istransient(node) && !isnothing(node.parent) && !is_failed(node)
-        pop!(node.parent.children, node, nothing)
-    end
+    _end_children!(finalize_progress!, node)
+    _end_parent!(finalize_progress!, node)
+    # Wrappers finalize in `finally`, including after `fail_progress!`: the
+    # failed node stays visible.
+    is_failed(node) || _detach_transient!(node)
+    nothing
 end
 
 function skip_progress!(node::ProgressNode)
@@ -260,14 +261,11 @@ function skip_progress!(node::ProgressNode)
     for child in node.children
         is_pending(child) && skip_progress!(child)
     end
-    # Detach transients exactly as finalize_progress! does. The `fail_progress!`
-    # asymmetry (failed transients stay pinned so the "N failed" pill survives
-    # until the user retries) deliberately does NOT extend here: a skipped node
-    # carries no error to come back to, and pinning one would accumulate a fresh
-    # set under every iteration of a transient per-iteration wrapper.
-    if istransient(node) && !isnothing(node.parent)
-        pop!(node.parent.children, node, nothing)
-    end
+    # The pin on failed transients deliberately does NOT extend here: a skipped
+    # node carries no error to come back to, and pinning one would accumulate a
+    # fresh set under every iteration of a transient per-iteration wrapper.
+    _detach_transient!(node)
+    nothing
 end
 
 # StateProgress: a thread-safe progress backend that stores state for inspection.
@@ -287,7 +285,6 @@ mutable struct StateProgress
     N::Union{Int,Nothing}
     i::Int
     message::Union{String,TreebarNote}  # a note is written in the renderer's language
-    running::Bool
     failed::Bool
     reused::Bool
     # The two timestamps plus two Bools encode all six lifecycle states; there
@@ -320,7 +317,7 @@ mutable struct StateProgress
     @atomic track::Any
     function StateProgress(; description="Running...", N=nothing, pending=false, _phase_member=nothing)
         sp = new(ReentrantLock(), description, N, 0, "",
-            !pending, false, false, pending ? nothing : now(), nothing, nothing, _phase_member, nothing)
+            false, false, pending ? nothing : now(), nothing, nothing, _phase_member, nothing)
         isnothing(_phase_member) || _record_phase_transition!(sp, 1)
         sp
     end
@@ -521,13 +518,14 @@ entered before being marked reused. `false` for backends without the concept
 """
 is_reused(s::StateProgress) = !isnothing(s.finalized_at) && s.reused && !s.failed
 
-# One classification for phase counters, HTML and client snapshots. The names
-# follow the storage order of the phase matrix, independent of display order.
+# One classification for phase counters, text, HTML and client snapshots, of a
+# `StateProgress` or a node of any backend. The names follow the storage order
+# of the phase matrix, independent of display order.
 const _STATUS_NAMES = ("pending", "running", "finished", "failed", "skipped", "reused")
-_phase_state_index(sp::StateProgress) =
-    is_pending(sp) ? 1 : is_running(sp) ? 2 : is_failed(sp) ? 4 :
-    is_skipped(sp) ? 5 : is_reused(sp) ? 6 : 3
-_status_string(sp::StateProgress) = _STATUS_NAMES[_phase_state_index(sp)]
+_state_index(s) =
+    is_pending(s) ? 1 : is_running(s) ? 2 : is_failed(s) ? 4 :
+    is_skipped(s) ? 5 : is_reused(s) ? 6 : 3
+_status_string(s) = _STATUS_NAMES[_state_index(s)]
 
 """
     duration(s)
@@ -557,10 +555,7 @@ backend uses for its `ETA:` column). Every other node — indeterminate
 exists. Read under the node's lock like [`duration`](@ref) (both render paths
 already hold it).
 """
-function eta(s::StateProgress)
-    (isnothing(s.N) || !is_running(s) || s.i <= 0 || s.i >= s.N) && return nothing
-    _eta(s, duration(s))
-end
+eta(s::StateProgress) = _eta(s, duration(s))
 
 function _eta(s::StateProgress, elapsed::Millisecond)
     (isnothing(s.N) || !is_running(s) || s.i <= 0 || s.i >= s.N) && return nothing
@@ -621,119 +616,79 @@ function initialize_progress!(sp::StateProgress; description="Running...", N::Un
     child
 end
 
+# Every change of a state node goes through here: made under the node's lock,
+# then announced to whoever follows the node.
+@inline function _change!(change!::F, sp::StateProgress) where {F}
+    rv = lock(() -> change!(sp), sp.lock)
+    _progress_changed(sp)
+    rv
+end
+# A change that can move the node to another lifecycle state also moves it
+# between the counts of the plan it is a phase of.
+_transition!(change!::F, sp::StateProgress) where {F} = _change!(sp) do sp
+    previous = isnothing(sp.phase_member) ? 0 : _state_index(sp)
+    change!(sp)
+    _record_phase_transition!(sp, previous)
+end
+
 # Transition a pending node to running. Idempotent — no-op if already started.
 # A terminal node is never restarted: a skipped or unentered reused node has no
 # `started_at` either, and backfilling one would invent a duration (and a
 # negative one, since `finalized_at` is earlier).
-function start_progress!(sp::StateProgress)
-    rv = lock(sp.lock) do
-        previous = isnothing(sp.phase_member) ? 0 : _phase_state_index(sp)
-        if isnothing(sp.started_at) && isnothing(sp.finalized_at)
-            sp.started_at = now()
-            sp.running = true
-        end
-        _record_phase_transition!(sp, previous)
-    end
-    _progress_changed(sp)
-    rv
+start_progress!(sp::StateProgress) = _transition!(sp) do sp
+    is_pending(sp) && (sp.started_at = now())
 end
 
-function update_progress!(sp::StateProgress, i::Integer)
-    rv = lock(sp.lock) do
-        if isnothing(sp.N)
-            sp.message = string(i)
-        else
-            sp.i = clamp(i, 0, sp.N)
-        end
+update_progress!(sp::StateProgress, i::Integer) = _change!(sp) do sp
+    if isnothing(sp.N)
+        sp.message = string(i)
+    else
+        sp.i = clamp(i, 0, sp.N)
     end
-    _progress_changed(sp)
-    rv
 end
-function update_progress!(sp::StateProgress, ::IncrementBy{di}) where {di}
-    rv = lock(sp.lock) do
-        sp.i = isnothing(sp.N) ? sp.i + di : clamp(sp.i + di, 0, sp.N)
-    end
-    _progress_changed(sp)
-    rv
+update_progress!(sp::StateProgress, ::IncrementBy{di}) where {di} = _change!(sp) do sp
+    sp.i = isnothing(sp.N) ? sp.i + di : clamp(sp.i + di, 0, sp.N)
 end
-function update_progress!(sp::StateProgress, msg::AbstractString)
-    rv = lock(sp.lock) do
-        sp.message = String(msg)
-    end
-    _progress_changed(sp)
-    rv
+update_progress!(sp::StateProgress, msg::AbstractString) = _change!(sp) do sp
+    sp.message = String(msg)
 end
-function update_progress!(sp::StateProgress, note::TreebarNote)
-    rv = lock(sp.lock) do
-        sp.message = note
-    end
-    _progress_changed(sp)
-    rv
+update_progress!(sp::StateProgress, note::TreebarNote) = _change!(sp) do sp
+    sp.message = note
 end
 update_progress!(sp::StateProgress, ::Nothing) = nothing
 
-function fail_progress!(sp::StateProgress, args...; kwargs...)
-    rv = lock(sp.lock) do
-        previous = isnothing(sp.phase_member) ? 0 : _phase_state_index(sp)
-        sp.failed = true
-        sp.running = false
-        t = now()
-        isnothing(sp.started_at) && (sp.started_at = t)
-        sp.finalized_at = t
-        _record_phase_transition!(sp, previous)
-    end
-    _progress_changed(sp)
-    rv
+# The first end of a node is its end: whatever ends it again leaves its times
+# alone. Wrappers finalize in `finally`, after their body failed, finalized,
+# skipped or reused the node, possibly long before.
+function _end!(sp::StateProgress)
+    isnothing(sp.finalized_at) || return
+    t = now()
+    isnothing(sp.started_at) && (sp.started_at = t)
+    sp.finalized_at = t
 end
-function finalize_progress!(sp::StateProgress)
-    rv = lock(sp.lock) do
-        # A reused node is already terminal. Wrappers (`with_prepared_progress`,
-        # the next phase marker) finalize the phase they entered after its body
-        # called `reuse_progress!`; that must neither move `finalized_at` nor
-        # backfill `started_at`.
-        is_reused(sp) && return nothing
-        previous = isnothing(sp.phase_member) ? 0 : _phase_state_index(sp)
-        sp.running = false
-        t = now()
-        isnothing(sp.started_at) && (sp.started_at = t)
-        sp.finalized_at = t
-        _record_phase_transition!(sp, previous)
-    end
-    _progress_changed(sp)
-    rv
+finalize_progress!(sp::StateProgress) = _transition!(_end!, sp)
+# An error outranks any other end. A node that never ran (skipped, or reused
+# before it was entered) has no times to keep, so the error gives it both.
+fail_progress!(sp::StateProgress, args...; kwargs...) = _transition!(sp) do sp
+    sp.failed = true
+    isnothing(sp.started_at) ? (sp.finalized_at = sp.started_at = now()) : _end!(sp)
 end
 # Terminate a pending node WITHOUT backfilling `started_at` — the one thing
 # that separates "never ran" from "ran instantaneously". Guarded on pending so
 # it is idempotent and can never downgrade a node that actually ran: a running
 # node finalizes or fails, a terminal node stays as it is.
-function skip_progress!(sp::StateProgress)
-    rv = lock(sp.lock) do
-        previous = isnothing(sp.phase_member) ? 0 : _phase_state_index(sp)
-        if isnothing(sp.started_at) && isnothing(sp.finalized_at)
-            sp.running = false
-            sp.finalized_at = now()
-        end
-        _record_phase_transition!(sp, previous)
-    end
-    _progress_changed(sp)
-    rv
+skip_progress!(sp::StateProgress) = _transition!(sp) do sp
+    is_pending(sp) && (sp.finalized_at = now())
 end
 # Terminate a pending or running node as reused. `started_at` is left as it is:
 # unset for a phase reused before it was entered (no work, no duration), set for
 # one reused from inside its body. Guarded on non-terminal, so it is idempotent
 # and never relabels a node that already finished, failed, or was skipped.
-function reuse_progress!(sp::StateProgress)
-    rv = lock(sp.lock) do
-        previous = isnothing(sp.phase_member) ? 0 : _phase_state_index(sp)
-        if isnothing(sp.finalized_at)
-            sp.running = false
-            sp.reused = true
-            sp.finalized_at = now()
-        end
-        _record_phase_transition!(sp, previous)
+reuse_progress!(sp::StateProgress) = _transition!(sp) do sp
+    if isnothing(sp.finalized_at)
+        sp.reused = true
+        sp.finalized_at = now()
     end
-    _progress_changed(sp)
-    rv
 end
 
 # Backends without a reused state (Term.jl) degrade to their closest terminal
@@ -753,12 +708,9 @@ function reuse_progress!(node::ProgressNode{<:StateProgress})
             reuse_progress!(child)
         end
     end
-    propagates_finalization(node) && !isnothing(node.parent) && isrunning(node.parent) && finalize_progress!(node.parent)
-    # Detach transients like finalize_progress!: a reused node is a success with
-    # no error to come back to.
-    if istransient(node) && !isnothing(node.parent)
-        pop!(node.parent.children, node, nothing)
-    end
+    _end_parent!(finalize_progress!, node)
+    # A reused node is a success with no error to come back to.
+    _detach_transient!(node)
     nothing
 end
 
@@ -770,7 +722,7 @@ function progress_state(sp::StateProgress)
             "N" => sp.N,
             "i" => sp.i,
             "message" => _note_text(sp.message, _EN_TEXTS),
-            "running" => sp.running,
+            "running" => is_running(sp),
             "failed" => sp.failed,
             # A bypassed phase is terminal but never started, so neither
             # `running` nor `failed` distinguishes it from a pending one —

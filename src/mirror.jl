@@ -900,23 +900,16 @@ function _apply_nodes!(r::ProgressReplica, records)
     end
 end
 
-function _apply_state!(node::ProgressNode, rec::_NodeState)
-    sp = node.impl::StateProgress
-    lock(sp.lock) do
-        previous = isnothing(sp.phase_member) ? 0 : _phase_state_index(sp)
-        sp.description = rec.description
-        sp.N = rec.N
-        sp.i = rec.i
-        sp.message = rec.message
-        sp.started_at = rec.started_at
-        sp.finalized_at = rec.finalized_at
-        sp.failed = rec.failed
-        sp.reused = rec.reused
-        sp.running = !isnothing(rec.started_at) && isnothing(rec.finalized_at)
-        # `target` may be a phase of a plan in this process.
-        _record_phase_transition!(sp, previous)
-    end
-    _progress_changed(sp)
+# `target` may be a phase of a plan in this process, so this is a transition.
+_apply_state!(node::ProgressNode, rec::_NodeState) = _transition!(node.impl::StateProgress) do sp
+    sp.description = rec.description
+    sp.N = rec.N
+    sp.i = rec.i
+    sp.message = rec.message
+    sp.started_at = rec.started_at
+    sp.finalized_at = rec.finalized_at
+    sp.failed = rec.failed
+    sp.reused = rec.reused
 end
 
 function _attach_replica_child!(r::ProgressReplica, c::Int, x::Int)

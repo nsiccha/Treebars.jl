@@ -14,7 +14,6 @@ using TestItemRunner
         sp.message = msg
         sp.started_at = isnothing(start) ? nothing : base + Millisecond(start)
         sp.finalized_at = isnothing(stop) ? nothing : base + Millisecond(stop)
-        sp.running = !isnothing(start) && isnothing(stop)
         sp.failed = failed
         sp.reused = reused
         foreach(c -> build(node, c), children)
