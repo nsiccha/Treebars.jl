@@ -420,8 +420,8 @@ end
         page = plain ? f(arg) : Core.kwcall(kw, f, arg)
         page isa String || EXT.node_to_html(page)
         spent = compiled() - before
-        # Julia 1.14's clock also counts looking up a compiled method, some
-        # 0.02 ms; compiling the smallest one takes milliseconds.
+        # Julia 1.14's clock also counts looking up a compiled method, up to
+        # 0.04 ms measured; compiling a small one there took 0.8 ms or more.
         spent < 500_000 || println(label, ": compiled for ", spent / 1e6, " ms")
     end
     root = initialize_progress!(:state; description="Work", N=4)
