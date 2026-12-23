@@ -401,3 +401,79 @@ end
         finalize_progress!(root.impl)
     end
 end
+
+@testitem "the first render of a process compiles nothing, whatever a poll draws" setup=[TreebarsTestImports] tags=[:unit, :render] begin
+    # Compiling takes Julia's process-wide compile lock, so a first poll that
+    # compiles waits for whatever another route compiles at that moment. Only a
+    # fresh process shows what is compiled ahead.
+    script = """
+    using Treebars, HTTP, HTMXObjects
+    const EXT = Base.get_extension(Treebars, :HTMXObjectsExt)
+    Base.cumulative_compile_timing(true)
+    compiled() = Base.cumulative_compile_time_ns()[1]
+    # A runtime dispatch, as from an app that holds an untyped node. This
+    # function and the keywords are compiled before the first reading.
+    function check(label, f, arg, kw)
+        plain = isempty(kw)
+        f, arg, kw = Base.inferencebarrier((f, arg, kw))
+        before = compiled()
+        page = plain ? f(arg) : Core.kwcall(kw, f, arg)
+        page isa String || EXT.node_to_html(page)
+        spent = compiled() - before
+        # Julia 1.14's clock also counts looking up a compiled method, some
+        # 0.02 ms; compiling the smallest one takes milliseconds.
+        spent < 500_000 || println(label, ": compiled for ", spent / 1e6, " ms")
+    end
+    root = initialize_progress!(:state; description="Work", N=4)
+    update_progress!(root, 1)
+    # A node under a parent, as DynamicObjects' statuses are, has another type.
+    status = initialize_progress!(initialize_progress!(:state; description=""); description="Work")
+    update_progress!(initialize_progress!(status; description="Step", N=4), 1)
+    # Children in several states: a pill for each state.
+    finalize_progress!(initialize_progress!(status; description="Loaded"))
+    prepare_progress!(status; description="Next")
+    # The entries and keywords of HTMXObjects' `jobs_board`.
+    entries = [
+        (; key=7, label="one", state=:running, elapsed_ms=3_900, node=status, meta=Pair{String,Any}["callers" => "2"]),
+        (; key=8, label="two", state=:queued, elapsed_ms=0, node=nothing, meta=Pair{String,Any}["position" => 2])]
+    board = (; id="jobs", empty="None.", poll_url="/jobs", poll_interval="1s", expanded=false, linger_ms=1500)
+    # The page's language (English here) with no keyword, then German.
+    for (language, kw) in ("English" => (;), "German" => (; texts=treebar_texts(:de)))
+        for (kind, node) in ("root" => root, "status" => status)
+            check("\$language \$kind tree", htmx_render, node, kw)
+            check("\$language \$kind WebSocket frame", htmx_ws_render, node, (; id="job", kw...))
+        end
+        # The type of a list follows its entries: one job, also a queued one,
+        # none, and entries of a shape that only this app has.
+        for (kind, list) in ("of one job" => entries[1:1], "of two jobs" => entries, "without jobs" => NamedTuple[],
+                "of one typed entry" => [first(entries)],
+                "of the app's own entries" => [(; key="a", label="mine", href="/a", state=:done, elapsed_ms=6_100, meta=(; owner="me", tries=2))])
+            check("\$language board \$kind", htmx_render_board, list, (; board..., kw...))
+        end
+    end
+    check("board with one keyword", htmx_render_board, entries, (; poll_url="/jobs"))
+    # `polling_fetchindex` resolves the texts itself; it has a label or none.
+    # A message may be a package's note, whose values have a type of their own.
+    noted = initialize_progress!(status; description="Read")
+    update_progress!(noted, treebar_notes(en=(; read="{n} rows of {file}"))(:read; n=3, file="a.csv"))
+    for (kind, node) in ("root" => root, "status" => status, "noted" => noted), locale in (:en, :de),
+            label in ("Job", nothing), chrome in (:auto, :quiet)
+        check("\$locale \$kind \$chrome poller labelled \$(repr(label))", EXT._polling_running, node,
+            (; label, poll_url="/poll", poll_interval="1s", cancel_url="/stop",
+               chrome, phase_overview=false, texts=treebar_texts(locale), pause=true))
+    end
+    # Work that is done by the first poll answers with its kept tree.
+    done(@nospecialize(node)) = EXT._polling_resolve("done", Base.inferencebarrier(node); render_result=identity,
+        label="Job", poll_url="/poll", poll_interval="1s", cancel_url="/stop", chrome=:auto,
+        phase_overview=false, texts=treebar_texts(:en), pause=true)
+    precompile(done, (Any,))
+    check("finished work", done, status, (;))
+    """
+    # Coverage, or native code switched off, compiles everything anew.
+    if Base.JLOptions().code_coverage == 0 && Base.JLOptions().use_pkgimages == 1
+        cmd = `$(Base.julia_cmd()) --startup-file=no --project=$(Base.active_project()) -e $script`
+        @test readchomp(cmd) == ""
+    else
+        @test_skip "needs package images"
+    end
+end

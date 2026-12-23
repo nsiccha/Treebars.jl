@@ -82,7 +82,7 @@ include("treebar_script.jl")
 # `phase_overview=true`, closed for `:collapsed`. `data-treebar-disclosure`
 # names the plan stably across snapshots, so `htmx_treebar_script` keeps a
 # viewer's choice when a live update replaces the overview.
-_overview_state_text(t::TreebarTexts, state::Symbol) = getfield(t, Symbol("state_", state))
+_overview_state_text(t::TreebarTexts, state::Symbol) = _text(t, Symbol("state_", state))
 
 _phase_plan_table(entry, t::TreebarTexts) =
     h.div(class=entry.depth == 0 ? "treebar-phase-plan" : "treebar-phase-plan treebar-phase-plan-nested",
@@ -170,7 +170,7 @@ function _htmx_render(node::ProgressNode{<:StateProgress}, t::TreebarTexts; arti
                 h.div(class="treebar-header")(
                     h.span(class="treebar-description")("$(sp.description):"),
                     h.span(class="treebar-count")("$(sp.i) / $(sp.N)"),
-                    _isempty_text(sp.message) ? "" : h.span(class="treebar-message")(_note_text(sp.message, t)),
+                    _isempty_text(sp.message) ? "" : h.span(class="treebar-message")(Any[_note_text(sp.message, t)]),
                     duration_node,
                     interrupt_node,
                 ),
@@ -181,14 +181,14 @@ function _htmx_render(node::ProgressNode{<:StateProgress}, t::TreebarTexts; arti
             message = _note_text(sp.message, t)
             header_text = isempty(sp.description) ? message : "$(sp.description) $(message)"
             h.div(class=node_class)(
-                h.div(class="treebar-header")(header_text, duration_node, interrupt_node),
+                h.div(class="treebar-header")(Any[header_text, duration_node, interrupt_node]),
                 children_node,
             )
         else
             # Nested container node
             container, header = article ? (h.article, h.header) : (h.div, h.div)
             container(class=node_class)(
-                isempty(sp.description) ? "" : header(class="treebar-header")(sp.description, duration_node, interrupt_node),
+                isempty(sp.description) ? "" : header(class="treebar-header")(Any[sp.description, duration_node, interrupt_node]),
                 children_node,
             )
         end
@@ -224,7 +224,12 @@ end
 _render_child(child, t::TreebarTexts, kw::NamedTuple) =
     Core.kwcall(kw, Base.inferencebarrier(_htmx_render), child, t)::Union{String,Node}
 
-node_to_html(node) = sprint(io -> show(io, MIME"text/html"(), node))
+# No `sprint`: from Julia 1.13 on, each process compiled its closure again.
+function node_to_html(node)
+    io = IOBuffer()
+    show(io, MIME"text/html"(), node)
+    String(take!(io))
+end
 
 # Initial pill visibility for every scope that holds pill state — a poller or
 # board-item wrapper, a WebSocket frame, a scoped static `.treebar-children`:
@@ -324,7 +329,7 @@ function _htmx_render_children(node::ProgressNode{<:StateProgress}, t::TreebarTe
     isempty(children) && !(is_pending(sp) || is_running(sp)) && return ""
     if isempty(children) && !_isempty_text(sp.message)
         return h.div(
-            h.span(_note_text(sp.message, t); class="u-text-muted"),
+            h.span(Any[_note_text(sp.message, t)]; class="u-text-muted"),
             h.span(" "; aria_busy="true"),
         )
     end
@@ -337,7 +342,7 @@ function _htmx_render_children(node::ProgressNode{<:StateProgress}, t::TreebarTe
         n = count(==(pill.status), statuses)
         iszero(n) && continue
         push!(pills, h.span(class="treebar-pill treebar-pill-$(pill.status)",
-            onclick=_pill_onclick(pill.key))(_fill_text(getfield(t, pill.label); n)))
+            onclick=_pill_onclick(pill.key))(_fill_text(_text(t, pill.label); n)))
     end
 
     keep, notes = isnothing(max_finished) ? (nothing, nothing) : _elide_finished(statuses, max_finished, t)
@@ -363,9 +368,11 @@ function _htmx_render_children(node::ProgressNode{<:StateProgress}, t::TreebarTe
     # byte-identical, without a call carrying thousands of arguments. HTMX
     # before `8a113ed` also handled varargs quadratically (measured 10k children:
     # 36 ms / 403 MB splatted vs 9 µs as a Vector), so this matters on older pins
-    # too. The same holds for every other potentially long child list here.
+    # too. The same holds for every other child list here, a short one included:
+    # splatted, it picks HTMX's method for its length at run time, which the
+    # package image does not keep, so the first poll with that many compiled.
     h.div(; class="treebar-children", (scoped ? _PILL_DEFAULTS : (;))...)(
-        isempty(pills) ? "" : h.div(class="treebar-pills")(pills...),
+        isempty(pills) ? "" : h.div(class="treebar-pills")(pills),
         rendered,
     )
 end

@@ -33,4 +33,8 @@ precompile(_writer_main, (typeof(_MIRROR_SENDER),))
     render_text(node)
     sprint(show, MIME"text/plain"(), node)
     with_progress(_ -> nothing, nothing)
+    # Each kind of value a note takes.
+    for position in (2, "2", ByteSize(2048))
+        _note_text(treebar_note(:queued_position; position), _EN_TEXTS)
+    end
 end

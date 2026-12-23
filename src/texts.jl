@@ -432,7 +432,8 @@ _lang_texts(lang::String) =
     get(_LOCALE_TEXTS, Symbol(lowercase(first(split(lang, '-')))), _EN_TEXTS)
 
 # A text with its `{placeholders}` filled in from `values`.
-_fill_text(template::AbstractString; values...) =
+_fill_text(template::AbstractString; values...) = _fill_text(template, values)
+_fill_text(template::AbstractString, values) =
     replace(template, _PLACEHOLDER => m -> string(values[Symbol(m[2:end-1])]))
 
 # A node's running message in the texts' language: a string as written, a note
@@ -440,8 +441,19 @@ _fill_text(template::AbstractString; values...) =
 # backend pass the English texts.
 _note_text(message::AbstractString, ::TreebarTexts) = message
 _note_text(note::TreebarNote, t::TreebarTexts) =
-    _fill_text(_note_text_template(note.notes, note.name, t);
-        (k => _note_value(v, t) for (k, v) in pairs(note.values))...)
+    _fill_text(_note_text_template(note.notes, note.name, t)::String,
+        Dict{Symbol,String}(name => _note_value(v, t)::String for (name, v) in _named_values(note.values)))
+
+# A named tuple's names and values as one vector type. Each set of names is a
+# type of its own; read by builtins, a new one compiles nothing on the thread
+# that renders it.
+function _named_values(@nospecialize(values::NamedTuple))
+    out = Pair{Symbol,Any}[]
+    for i in 1:nfields(values)
+        push!(out, Pair{Symbol,Any}(fieldname(typeof(values), i), getfield(values, i)))
+    end
+    out
+end
 
 _isempty_text(message::AbstractString) = isempty(message)
 _isempty_text(::TreebarNote) = false
