@@ -84,15 +84,17 @@ include("treebar_script.jl")
 # viewer's choice when a live update replaces the overview.
 _overview_state_text(t::TreebarTexts, state::Symbol) = _text(t, Symbol("state_", state))
 
+# Lists are `Any[…]`: for a list typed by its nodes, HTMX runs a method that the
+# image does not keep on Julia 1.14.
 _phase_plan_table(entry, t::TreebarTexts) =
     h.div(class=entry.depth == 0 ? "treebar-phase-plan" : "treebar-phase-plan treebar-phase-plan-nested",
         data_phase_depth=string(min(entry.depth, 3)))(
         h.table()(
             h.caption(entry.caption),
             h.thead(h.tr(h.th(scope="col")(t.phase),
-                [h.th(scope="col")(_overview_state_text(t, state)) for state in _OVERVIEW_STATES])),
-            h.tbody([h.tr(h.th(scope="row")(label),
-                [h.td(data_phase_state=string(state))(string(n))
+                Any[h.th(scope="col")(_overview_state_text(t, state)) for state in _OVERVIEW_STATES])),
+            h.tbody(Any[h.tr(h.th(scope="row")(label),
+                Any[h.td(data_phase_state=string(state))(string(n))
                     for (state, n) in Treebars._overview_counts(entry.plan, i)])
                 for (i, label) in enumerate(entry.plan.labels)]),
         ))
