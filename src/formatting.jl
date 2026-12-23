@@ -1,14 +1,5 @@
 ## Duration formatting
 
-using Dates: Millisecond, Second, Minute, Hour, value
-
-_short_period(p::Hour)   = "$(value(p))h"
-_short_period(p::Minute) = "$(value(p))m"
-_short_period(p::Second) = "$(value(p))s"
-_short_period(p::Millisecond) =
-    let v = value(p); v >= 100 ? "$(div(v, 100) / 10)s" : "$(v)ms" end
-_short_period(p) = string(p)
-
 # Sub-minute label: <100ms keeps ms precision, otherwise a single decimal-second
 # value at 0.1s resolution, TRUNCATING (floor) not rounding — matches the JS
 # ticker's floor and the stopwatch convention (13.9s until 14.0s elapses).
@@ -31,13 +22,26 @@ function short_duration(dt)
     ms = _duration_ms(dt)
     ms == 0 && return "0s"
     ms < 60_000 && return _short_subminute(ms)
-    # ≥ 1 min: the two most-significant canonical parts. They are abstract
-    # `Period`s, so an untyped `map` result leaves a method-table edge on
-    # `similar(::Vector, ::Any, …)` that loading a package defining `similar`
-    # methods (CategoricalArrays) invalidates, and with it every renderer that
-    # formats a duration. A typed vector keeps that native code valid.
-    labels = String[_short_period(p) for p in canonicalize(dt).periods]
-    join(labels[1:min(2, length(labels))], " ")
+    _short_from_minute(ms)
+end
+
+const _LONG_UNITS = ((604_800_000, " week"), (86_400_000, " day"), (3_600_000, "h"), (60_000, "m"), (1000, "s"))
+
+# From a minute on: the two most significant parts that are not zero. Plain
+# arithmetic, not the periods of `canonicalize`: those have one type per unit,
+# so the first duration to reach a minute, an hour, a day or a week compiled on
+# the thread answering a poll, which waits for Julia's compile lock while other
+# code compiles (snag `short-duration-c-696193ae`).
+function _short_from_minute(ms)
+    text = ""
+    for (size, unit) in _LONG_UNITS
+        n, ms = divrem(ms, size)
+        n == 0 && continue
+        part = string(n, unit, n > 1 && startswith(unit, ' ') ? "s" : "")
+        isempty(text) || return string(text, " ", part)
+        text = part
+    end
+    ms == 0 ? text : string(text, " ", _short_subminute(ms))
 end
 
 # Total milliseconds — wall-clock durations are Millisecond-based, so every
