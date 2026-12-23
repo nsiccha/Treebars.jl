@@ -4,16 +4,49 @@ end
 
 # Prepared phase counts outlive transient phase nodes, without retaining them.
 # Only prepared-phase owners allocate a group; ordinary counters keep nothing.
-# `key` is the plan's overview identity: its declared identity plus the
-# enclosing prepared phase it was declared in (`declarer`, by plan key and
-# index — never a node or group reference, so no detached tree is retained).
+#
+# Every plan has these same types, whatever its number of phases. A tuple of
+# its labels or keys would be a type per plan, which compiles again in each
+# process that draws one.
+
+# What a plan was declared with: the labels or keys of its phases, or the
+# symbol of a macro block.
+struct _PlanIdentity
+    kind::Symbol                      # :declared, :named or :macro
+    names::Vector{String}
+end
+
+# A plan's overview identity: its declared identity plus the enclosing prepared
+# phase it was declared in, by plan key and index (0 without one) — never a
+# node or group reference, so no detached tree is retained.
+struct _PlanKey
+    identity::_PlanIdentity
+    enclosing::Union{Nothing,_PlanKey}
+    index::Int
+end
+Base.:(==)(a::_PlanKey, b::_PlanKey) = a.index == b.index && a.identity.kind === b.identity.kind &&
+    a.identity.names == b.identity.names && a.enclosing == b.enclosing
+# By content, so it is the same number in every process (disclosure keys).
+Base.hash(key::_PlanKey, h::UInt) =
+    hash(key.enclosing, hash(key.index, hash(key.identity.names, hash(String(key.identity.kind), h))))
+
+const _PhaseKey = Union{Int,Symbol}   # a position, or the key of a named plan
+
+# The prepared phase a plan was declared in.
+struct _PhaseDeclarer
+    plan::_PlanKey
+    index::Int
+    phase::_PhaseKey
+    label::Union{Nothing,String}
+end
+
 mutable struct _PhaseGroup
     lock::ReentrantLock
     ancestor::Union{Nothing,_PhaseGroup}
-    key::Any
-    declarer::Any
+    key::_PlanKey
+    declarer::Union{Nothing,_PhaseDeclarer}
     host::String
-    keys::Tuple
+    keys::Vector{_PhaseKey}
     labels::Vector{Union{Nothing,String}}
     counts::Matrix{Int}
     items::Int
@@ -311,7 +344,7 @@ mutable struct StateProgress
     # still the error that phase must show.
     started_at::Union{DateTime,Nothing}  # nothing = never started (pending, skipped, or reused unentered)
     finalized_at::Union{DateTime,Nothing}
-    phase_groups::Union{Nothing,OrderedDict{Any,_PhaseGroup}}
+    phase_groups::Union{Nothing,OrderedDict{_PlanKey,_PhaseGroup}}
     phase_member::Union{Nothing,_PhaseMembership}
     # The mirrors following this node (src/mirror.jl), `nothing` when none.
     @atomic track::Any

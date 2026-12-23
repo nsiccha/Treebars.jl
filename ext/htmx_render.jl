@@ -84,16 +84,19 @@ include("treebar_script.jl")
 # viewer's choice when a live update replaces the overview.
 _overview_state_text(t::TreebarTexts, state::Symbol) = _text(t, Symbol("state_", state))
 
+# Lists are `Any[…]`: for a list typed by its nodes, HTMX runs a method that the
+# image does not keep on Julia 1.14.
 _phase_plan_table(entry, t::TreebarTexts) =
     h.div(class=entry.depth == 0 ? "treebar-phase-plan" : "treebar-phase-plan treebar-phase-plan-nested",
         data_phase_depth=string(min(entry.depth, 3)))(
         h.table()(
             h.caption(entry.caption),
             h.thead(h.tr(h.th(scope="col")(t.phase),
-                [h.th(scope="col")(_overview_state_text(t, state)) for state in _OVERVIEW_STATES])),
-            h.tbody([h.tr(h.th(scope="row")(phase.label),
-                [h.td(data_phase_state=string(state))(string(getproperty(phase, state)))
-                    for state in _OVERVIEW_STATES]) for phase in entry.plan.phases]),
+                Any[h.th(scope="col")(_overview_state_text(t, state)) for state in _OVERVIEW_STATES])),
+            h.tbody(Any[h.tr(h.th(scope="row")(label),
+                Any[h.td(data_phase_state=string(state))(string(n))
+                    for (state, n) in Treebars._overview_counts(entry.plan, i)])
+                for (i, label) in enumerate(entry.plan.labels)]),
         ))
 
 # HTMX flattens a Vector child one level only, so every list below is flat:
@@ -151,10 +154,10 @@ end
 # recursion and every caller that renders a tree inside its own live region
 # (poller, WebSocket frame, board, kept tree) call `_htmx_render` with the
 # resolved texts instead: the region carries the words once.
-htmx_render(node::ProgressNode; texts=nothing, kwargs...) =
-    (t = _texts(texts); _with_client_texts(_htmx_render(node, t; kwargs...), t))
+htmx_render(node::ProgressNode; texts=nothing, max_finished=nothing, kwargs...) =
+    (t = _texts(texts); _with_client_texts(_htmx_render(node, t; max_finished=_finished_cap(max_finished), kwargs...), t))
 
-function _htmx_render(node::ProgressNode{<:StateProgress}, t::TreebarTexts; article=false, scoped=true, state::_RenderState=_render_state(node), seen::Base.IdSet{ProgressNode}=Base.IdSet{ProgressNode}(), walk::_DisplayTraversal=_DisplayTraversal(seen), max_finished=nothing, phase_overview::Union{Bool,Symbol}=false, kwargs...)
+function _htmx_render(node::ProgressNode{<:StateProgress}, t::TreebarTexts; article=false, scoped=true, state::_RenderState=_render_state(node), seen::Base.IdSet{ProgressNode}=Base.IdSet{ProgressNode}(), walk::_DisplayTraversal=_DisplayTraversal(seen), max_finished::Int=_NO_CAP, phase_overview::Union{Bool,Symbol}=false, kwargs...)
     is_displayed(node) || return ""
     sp = state
     children_node = isempty(node.children) ? "" : _htmx_render_children(node, t; scoped, seen, walk, max_finished)
@@ -269,17 +272,23 @@ _pill_onclick(key) = """var s = this.closest('.treebar-poller, .treebar-board-it
 # rendering every hidden finished child cost ~14 ms / 220 KB per poll at 1k
 # finished children and ~280 ms / 2.2 MB at 10k. Pending, running and failed
 # children are never elided, and pills always count everything.
+#
+# Below the public functions the cap is always an `Int`, so that a tree with a
+# cap and one without are drawn by the same compiled code.
+const _NO_CAP = typemax(Int)
+_finished_cap(::Nothing) = _NO_CAP
+_finished_cap(n) = n >= 0 ? Int(n) :
+    throw(ArgumentError("max_finished must be a non-negative integer or `nothing`, got $n"))
 
 # Which children render individually: of the finished ones only the newest
 # `max_finished` (last in `children` order, i.e. most recently attached), and
 # likewise of the reused and the skipped ones. Returns a keep mask plus, keyed by the position
 # of each group's first elided child, the one-line note standing in for the
 # elided ones. The note carries that group's `treebar-child-*` class, so it
-# shows and hides with the group's pill. `nothing` keeps everything.
-function _elide_finished(statuses, max_finished, t::TreebarTexts)
+# shows and hides with the group's pill.
+function _elide_finished(statuses, max_finished::Int, t::TreebarTexts)
     keep = trues(length(statuses))
     notes = Dict{Int,Node}()
-    isnothing(max_finished) && return keep, notes
     for (word, text) in (("finished", t.elided_finished),
                          ("reused", t.elided_reused),
                          ("skipped", t.elided_skipped))
@@ -298,15 +307,13 @@ _child_status(node::ProgressNode, ::Nothing) = _status_string(node)
 
 htmx_render_children(::Nothing; texts=nothing, kwargs...) =
     h.p(_texts(texts).starting; class="u-text-muted", aria_busy="true")
-function htmx_render_children(node::ProgressNode{<:StateProgress}; texts=nothing, phase_overview::Union{Bool,Symbol}=false, kwargs...)
+function htmx_render_children(node::ProgressNode{<:StateProgress}; texts=nothing, max_finished=nothing, phase_overview::Union{Bool,Symbol}=false, kwargs...)
     t = _texts(texts)
-    tree = _htmx_render_children(node, t; kwargs...)
+    tree = _htmx_render_children(node, t; max_finished=_finished_cap(max_finished), kwargs...)
     _with_client_texts(Treebars._overview_enabled(phase_overview) ?
         h.div(class="treebar-with-overview")(_phase_overview_html(node, phase_overview, t), tree) : tree, t)
 end
-function _htmx_render_children(node::ProgressNode{<:StateProgress}, t::TreebarTexts; scoped=true, seen::Base.IdSet{ProgressNode}=Base.IdSet{ProgressNode}(), walk::_DisplayTraversal=_DisplayTraversal(seen), max_finished=nothing)
-    isnothing(max_finished) || max_finished >= 0 ||
-        throw(ArgumentError("max_finished must be a non-negative integer or `nothing`, got $max_finished"))
+function _htmx_render_children(node::ProgressNode{<:StateProgress}, t::TreebarTexts; scoped=true, seen::Base.IdSet{ProgressNode}=Base.IdSet{ProgressNode}(), walk::_DisplayTraversal=_DisplayTraversal(seen), max_finished::Int=_NO_CAP)
     sp = node.impl
     # Flatten transparent children: each undisplayed child contributes
     # its own children at this level instead of itself. Grouping/pills/
@@ -345,13 +352,11 @@ function _htmx_render_children(node::ProgressNode{<:StateProgress}, t::TreebarTe
             onclick=_pill_onclick(pill.key))(_fill_text(_text(t, pill.label); n)))
     end
 
-    keep, notes = isnothing(max_finished) ? (nothing, nothing) : _elide_finished(statuses, max_finished, t)
+    keep, notes = _elide_finished(statuses, max_finished, t)
     rendered = Any[]
     for (i, child) in enumerate(children)
-        if !isnothing(keep)
-            haskey(notes, i) && push!(rendered, notes[i])
-            keep[i] || continue
-        end
+        haskey(notes, i) && push!(rendered, notes[i])
+        keep[i] || continue
         cls = statuses[i] == "running" ? "" : "treebar-child-$(statuses[i])"
         inner = _render_child(child, t, (; scoped, seen, walk, max_finished, state=states[i]))
         push!(rendered, isempty(cls) ? inner : h.div(class=cls)(inner))

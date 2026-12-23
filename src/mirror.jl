@@ -68,10 +68,10 @@ struct _GroupState
     id::Int
     host::Int                         # the node that holds the plan
     ancestor::Int                     # the plan's surviving-owner record, 0 when none
-    key::Any
-    declarer::Any
+    key::_PlanKey
+    declarer::Union{Nothing,_PhaseDeclarer}
     host_label::String
-    keys::Tuple
+    keys::Vector{_PhaseKey}
     labels::Vector{Union{Nothing,String}}
     counts::Matrix{Int}
     items::Int
@@ -986,7 +986,7 @@ function _apply_groups!(r::ProgressReplica, groups, order)
             sp = host.impl::StateProgress
             lock(sp.lock) do
                 plans = sp.phase_groups
-                isnothing(plans) && (plans = sp.phase_groups = OrderedDict{Any,_PhaseGroup}())
+                isnothing(plans) && (plans = sp.phase_groups = OrderedDict{_PlanKey,_PhaseGroup}())
                 # Never displace a plan of this process's own.
                 haskey(plans, g.key) || (plans[g.key] = group)
             end
@@ -1017,7 +1017,7 @@ function _order_groups!(r::ProgressReplica, host::ProgressNode, ids)
     lock(sp.lock) do
         plans = sp.phase_groups
         isnothing(plans) && return nothing
-        ordered = OrderedDict{Any,_PhaseGroup}()
+        ordered = OrderedDict{_PlanKey,_PhaseGroup}()
         for (key, group) in plans
             haskey(r.group_ids, group) || (ordered[key] = group)
         end

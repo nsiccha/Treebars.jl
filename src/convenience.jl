@@ -55,7 +55,7 @@ Repeated plans contribute counts to [`phase_overview`](@ref).
 function with_prepared_phases(f, parent, descriptions; kwargs...)
     labels = map(string, descriptions)
     keys = Tuple(1:length(labels))
-    phases = _prepare_phase_nodes(parent, (:declared, Tuple(labels)), keys, labels; kwargs...)
+    phases = _prepare_phase_nodes(parent, :declared => labels, keys, labels; kwargs...)
     _run_prepared_phases(f, phases)
 end
 
@@ -65,7 +65,7 @@ _phase_desc(_, k) = string(k)
 
 function with_prepared_phases(f, parent, labels::NamedTuple; kwargs...)
     descriptions = Tuple(_phase_desc(labels[k], k) for k in keys(labels))
-    phases = _prepare_phase_nodes(parent, (:named, keys(labels)), keys(labels), descriptions; kwargs...)
+    phases = _prepare_phase_nodes(parent, :named => keys(labels), keys(labels), descriptions; kwargs...)
     _run_prepared_phases(f, NamedTuple{keys(labels)}(phases))
 end
 

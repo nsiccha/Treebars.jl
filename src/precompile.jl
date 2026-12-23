@@ -17,6 +17,12 @@ function _precompile_tree()
     reuse_progress!(prepare_progress!(node; description="Reused"))
     failed = initialize_progress!(node; description="Failed")
     fail_progress!(failed)
+    # A plan nested in a phase of another one, by name and by label.
+    with_prepared_phases(node, (; outer="Outer")) do phases
+        with_prepared_progress(phases.outer) do outer
+            with_prepared_phases(_ -> nothing, outer, ("Inner",))
+        end
+    end
     node
 end
 
