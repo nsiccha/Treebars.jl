@@ -121,9 +121,9 @@ function render_text(node::ProgressNode; phase_overview::Union{Bool,Symbol}=fals
                 continue
             end
             println(io, indent, entry.caption)
-            for phase in entry.plan.phases
-                println(io, indent, "  ", phase.label, ": ",
-                    join(("$(getproperty(phase, state)) $state" for state in _OVERVIEW_STATES), " · "))
+            for (i, label) in enumerate(entry.plan.labels)
+                println(io, indent, "  ", label, ": ",
+                    join(("$n $state" for (state, n) in _overview_counts(entry.plan, i)), " · "))
             end
         end
         _print_text_tree(io, node)

@@ -468,6 +468,27 @@ end
         phase_overview=false, texts=treebar_texts(:en), pause=true)
     precompile(done, (Any,))
     check("finished work", done, status, (;))
+    # What an app opts into. Plans differ in their number of phases, in named or
+    # numbered phases, and one is nested in a phase of another.
+    planned = initialize_progress!(status; description="Plans")
+    for n in (1, 3, 7)
+        with_prepared_phases(_ -> nothing, planned, ["Phase \$i" for i in 1:n])
+    end
+    with_prepared_phases(planned, (; load="Load", fit="Fit", check="Check")) do phases
+        with_prepared_progress(phases.load) do load
+            with_prepared_phases(_ -> nothing, load, (; read="Read", parse="Parse"))
+        end
+    end
+    for (kind, node) in ("root" => root, "status" => status, "planned" => planned), kw in ((;), (; texts=treebar_texts(:de)))
+        check("\$kind tree with a cap", htmx_render, node, (; max_finished=1, kw...))
+        for phase_overview in (:collapsed, true, :top)
+            check("\$kind tree with overview \$phase_overview", htmx_render, node, (; phase_overview, kw...))
+            check("\$kind WebSocket frame with overview \$phase_overview", htmx_ws_render, node, (; id="job", phase_overview, kw...))
+            check("\$kind poller with overview \$phase_overview", EXT._polling_running, node,
+                (; label="Job", poll_url="/poll", poll_interval="1s", cancel_url="/stop",
+                   chrome=:auto, phase_overview, texts=treebar_texts(:en), pause=true))
+        end
+    end
     """
     # Coverage, or native code switched off, compiles everything anew.
     if Base.JLOptions().code_coverage == 0 && Base.JLOptions().use_pkgimages == 1

@@ -103,7 +103,7 @@ function _emit_phases(phases, ctx)
     pending_syms = Symbol[gensym(:phase) for _ in labeled]
     group_sym = gensym(:phase_group)
     labels_sym = gensym(:phase_labels)
-    plan_identity = QuoteNode((:macro, gensym(:phase_plan)))
+    plan_identity = QuoteNode(_PlanIdentity(:macro, [string(gensym(:phase_plan))]))
     phase_keys = QuoteNode(Tuple(eachindex(labeled)))
     # Evaluated at enumeration, under `ctx.progress`: that is the node a label's
     # `__progress__` names.

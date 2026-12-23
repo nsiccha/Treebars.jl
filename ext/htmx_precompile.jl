@@ -26,7 +26,12 @@ using PrecompileTools: @compile_workload
     for node in (tree, status), texts in ((;), (; texts=de))
         node, kw = Base.inferencebarrier(node), Base.inferencebarrier(texts)
         node_to_html(htmx_render(node; kw...))
-        node_to_html(htmx_render(node; phase_overview=true, kw...))
+        node_to_html(htmx_render(node; max_finished=1, kw...))
+        for phase_overview in (true, :collapsed)
+            phase_overview = Base.inferencebarrier(phase_overview)
+            node_to_html(htmx_render(node; phase_overview, kw...))
+            htmx_ws_render(node; id="work", phase_overview, kw...)
+        end
         node_to_html(htmx_render_children(node; kw...))
         htmx_ws_render(node; id="work", kw...)
         node_to_html(htmx_render_board(Base.inferencebarrier(entries); board..., kw...))
@@ -38,10 +43,11 @@ using PrecompileTools: @compile_workload
     htmx_ws_render_board(Base.inferencebarrier(entries); id="jobs")
     # `polling_fetchindex` resolves the texts itself; it has a label or none.
     # Work that is done by the first poll answers with its kept tree.
-    for node in (tree, status), texts in (_EN_TEXTS, de), label in ("Job", nothing), chrome in (:auto, :quiet)
+    for node in (tree, status), texts in (_EN_TEXTS, de), label in ("Job", nothing), chrome in (:auto, :quiet),
+            phase_overview in (false, :collapsed)
         node = Base.inferencebarrier(node)
         kw = Base.inferencebarrier((; label, poll_url="/poll", poll_interval="1s", cancel_url="/stop",
-            chrome, phase_overview=false, texts, pause=true))
+            chrome, phase_overview, texts, pause=true))
         node_to_html(_polling_running(node; kw...))
         node_to_html(_polling_resolve("done", node; render_result=identity, kw...))
     end

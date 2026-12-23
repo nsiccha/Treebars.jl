@@ -18,13 +18,19 @@ function _record_phase_transition!(sp::StateProgress, previous)
     nothing
 end
 
+# A macro block carries its identity as a constant; the functional forms pass
+# `kind => names` and build it only where a plan is recorded.
+_plan_identity(identity::_PlanIdentity) = identity
+_plan_identity((kind, names)::Pair{Symbol}) = _PlanIdentity(kind, String[string(name) for name in Tuple(names)])
+
 _prepare_phase_group(parent, identity, keys, labels) = nothing
 function _prepare_phase_group(parent::ProgressNode{<:StateProgress}, identity, keys, labels)
     isempty(keys) && return nothing
     declarer = _phase_declarer(_enclosing_phase(parent))
     # The same declared plan inside different enclosing phases stays separate,
     # so every overview record can name the phase that declared it.
-    key = (identity, isnothing(declarer) ? nothing : (declarer.plan, declarer.index))
+    key = isnothing(declarer) ? _PlanKey(_plan_identity(identity), nothing, 0) :
+        _PlanKey(_plan_identity(identity), declarer.plan, declarer.index)
     # A transient iteration wrapper disappears when its iteration ends. Keep
     # its bounded counters on the first ancestor that survives that removal.
     owner = parent
@@ -70,18 +76,18 @@ _phase_declarer(::Nothing) = nothing
 function _phase_declarer(member::_PhaseMembership)
     group = member.group
     label = lock(() -> group.labels[member.index], group.lock)
-    (; plan=group.key, index=member.index, phase=group.keys[member.index], label)
+    _PhaseDeclarer(group.key, member.index, group.keys[member.index], label)
 end
 
 function _get_phase_group!(node, key, declarer, host, keys, labels; ancestor=nothing)
     lock(node.impl.lock) do
         groups = node.impl.phase_groups
         if isnothing(groups)
-            groups = OrderedDict{Any,_PhaseGroup}()
+            groups = OrderedDict{_PlanKey,_PhaseGroup}()
             node.impl.phase_groups = groups
         end
         get!(groups, key) do
-            _PhaseGroup(ReentrantLock(), ancestor, key, declarer, host, keys,
+            _PhaseGroup(ReentrantLock(), ancestor, key, declarer, host, _PhaseKey[k for k in keys],
                 Union{Nothing,String}[string(label) for label in Tuple(labels)],
                 zeros(Int, length(keys), length(_STATUS_NAMES)), 0)
         end
@@ -132,27 +138,26 @@ function _phase_group_covered(group, seen_groups)
 end
 
 _phase_fallback_label(key::Symbol) = string(key)
-_phase_fallback_label(key::Integer) = "Phase $key"
+_phase_fallback_label(key::Int) = "Phase $key"
 
 _merged_label(a, b) = a == b ? a : nothing
 
-# The label of the phase that declared `group`'s plan. `declarer` is untyped,
-# so converting `.label` straight to `Union{Nothing,String}` compiles a
-# `convert(::Type{String}, ::Any)` edge that a package adding `convert` methods
-# (CategoricalArrays) invalidates — and every HTML render reaches this code,
-# even with the overview off. The assertion keeps that native code valid.
+# The label of the phase that declared `group`'s plan. Reading it from an
+# untyped `declarer` would compile a `convert(::Type{String}, ::Any)` edge that
+# a package adding `convert` methods (CategoricalArrays) invalidates — and
+# every HTML render reaches this code, even with the overview off.
 _declared_label(group::_PhaseGroup) =
-    isnothing(group.declarer) ? nothing : group.declarer.label::Union{Nothing,String}
+    isnothing(group.declarer) ? nothing : group.declarer.label
 
 # One snapshot-owned accumulator per plan. Only labels and counts are mutable
 # inputs, so copy them while holding the group's lock; the live group is never
 # changed by aggregation. Scalars live here directly rather than in Ref cells.
 mutable struct _PhaseSummary
-    keys::Tuple
+    const keys::Vector{_PhaseKey}
     labels::Vector{Union{Nothing,String}}
     counts::Matrix{Int}
     items::Int
-    declarer::Any
+    declarer::Union{Nothing,_PhaseDeclarer}
     host::Union{Nothing,String}
     declared::Union{Nothing,String}
 end
@@ -193,13 +198,33 @@ each plan is read under its lock, rather than freezing the whole workload.
 The `:state` backend records all six lifecycle states; disabled/other backends
 produce an empty tuple. A collection of nodes can be passed for a job board.
 """
-phase_overview(nodes) = first(_phase_overview_snapshot(nodes))
+phase_overview(nodes) = Tuple(map(_plan_record, _overview_plans(nodes)))
 
-# The snapshot plus each plan's internal key: the declared identity and its
-# chain of declaring phases, fixed when the plan is first prepared, so it names
-# the same plan in every snapshot (renderers derive disclosure keys from it).
-function _phase_overview_snapshot(nodes)
-    output = OrderedDict{Any,_PhaseSummary}()
+function _plan_record(plan)
+    phases = Tuple(
+        (; key=plan.keys[i], label=plan.labels[i],
+           NamedTuple{_COUNT_KEYS}(ntuple(j -> plan.counts[i, j], Val(length(_COUNT_KEYS))))...)
+        for i in eachindex(plan.keys))
+    parent = isnothing(plan.parent) ? nothing : (; plan=plan.parent, phase=plan.phase)
+    (; label=plan.label, parent, items=plan.items, phases)
+end
+
+# One plan of a snapshot, as the renderers read it. `key` is fixed when the plan
+# is first prepared, so it names the same plan in every snapshot (disclosure
+# keys derive from it).
+struct _OverviewPlan
+    key::_PlanKey
+    label::Union{Nothing,String}
+    parent::Union{Nothing,Int}        # the enclosing plan's index in the snapshot
+    phase::Union{Nothing,_PhaseKey}   # and its phase that declared this plan
+    items::Int
+    keys::Vector{_PhaseKey}
+    labels::Vector{String}
+    counts::Matrix{Int}               # phases × `_COUNT_KEYS`
+end
+
+function _overview_plans(nodes)
+    output = OrderedDict{_PlanKey,_PhaseSummary}()
     records = _PhaseGroup[]
     seen_nodes = Base.IdSet{ProgressNode}()
     seen_groups = Base.IdSet{_PhaseGroup}()
@@ -227,52 +252,52 @@ function _phase_overview_snapshot(nodes)
         end
     end
     # Plans nest under the snapshot record of the phase that declared them.
-    nested = Dict{Any,Vector{Any}}()
-    outermost = Any[]
+    nested = Dict{_PlanKey,Vector{_PlanKey}}()
+    outermost = _PlanKey[]
     for (key, record) in output
         enclosing = isnothing(record.declarer) ? nothing : record.declarer.plan
         if !isnothing(enclosing) && haskey(output, enclosing)
-            push!(get!(Vector{Any}, nested, enclosing), key)
+            push!(get!(Vector{_PlanKey}, nested, enclosing), key)
         else
             push!(outermost, key)
         end
     end
-    plans = Any[]
-    plan_keys = Any[]
+    plans = _OverviewPlan[]
     for key in outermost
-        _push_overview_plan!(plans, plan_keys, output, nested, key, nothing)
+        _push_overview_plan!(plans, output, nested, key, nothing)
     end
-    Tuple(plans), plan_keys
+    plans
 end
 
 # A phase record's counts, in the order of the matrix columns, and the order
 # both renderers show them in.
 const _COUNT_KEYS = map(Symbol, _STATUS_NAMES)
 const _OVERVIEW_STATES = (:pending, :running, :finished, :reused, :failed, :skipped)
+const _OVERVIEW_COLUMNS = map(state -> findfirst(==(state), _COUNT_KEYS)::Int, _OVERVIEW_STATES)
+_overview_counts(plan::_OverviewPlan, i) =
+    Pair{Symbol,Int}[state => plan.counts[i, column] for (state, column) in zip(_OVERVIEW_STATES, _OVERVIEW_COLUMNS)]
 
-function _push_overview_plan!(plans, plan_keys, output, nested, key, parent)
+# `parent` is the index of the enclosing plan in `plans`, or `nothing`.
+function _push_overview_plan!(plans, output, nested, key, parent)
     record = output[key]
-    phases = Tuple(
-        (; key=record.keys[i],
-           label=something(record.labels[i], _phase_fallback_label(record.keys[i])),
-           NamedTuple{_COUNT_KEYS}(ntuple(j -> record.counts[i, j], Val(length(_COUNT_KEYS))))...)
-        for i in eachindex(record.keys))
+    labels = String[something(record.labels[i], _phase_fallback_label(record.keys[i]))
+        for i in eachindex(record.keys)]
     declarer = record.declarer
-    label = if !isnothing(parent)
-        plans[parent.plan].phases[declarer.index].label
+    label = if !isnothing(parent) && !isnothing(declarer)
+        plans[parent].labels[declarer.index]
     elseif !isnothing(declarer)
         something(record.declared, _phase_fallback_label(declarer.phase))
     else
         host = record.host
         isnothing(host) || isempty(host) ? nothing : host
     end
-    push!(plans, (; label, parent, items=record.items, phases))
-    push!(plan_keys, key)
+    phase = isnothing(parent) || isnothing(declarer) ? nothing : declarer.phase
+    push!(plans, _OverviewPlan(key, label, parent, phase, record.items, record.keys, labels, record.counts))
     index = length(plans)
-    for child in get(nested, key, ())
-        _push_overview_plan!(plans, plan_keys, output, nested, child,
-            (; plan=index, phase=output[child].declarer.phase))
+    for child in get(Vector{_PlanKey}, nested, key)
+        _push_overview_plan!(plans, output, nested, child, index)
     end
+    nothing
 end
 _overview_roots(node::ProgressNode) = (node,)
 _overview_roots(::Nothing) = ()
@@ -285,41 +310,48 @@ _overview_roots(nodes) = nodes
 # no overview) and `open` whether nested plans start expanded. Any other value
 # is refused, never treated as false.
 _overview_mode(mode::Bool) = (; depth=mode ? typemax(Int) : -1, open=true)
-_overview_mode(mode::Symbol) = _overview_mode(Val(mode))
-_overview_mode(::Val{:top}) = (; depth=0, open=true)
-_overview_mode(::Val{:collapsed}) = (; depth=typemax(Int), open=false)
-_overview_mode(::Val{mode}) where {mode} = throw(ArgumentError(
-    "phase_overview accepts true, false, :top or :collapsed; got :$mode"))
+_overview_mode(mode::Symbol) =
+    mode === :top ? (; depth=0, open=true) :
+    mode === :collapsed ? (; depth=typemax(Int), open=false) :
+    throw(ArgumentError("phase_overview accepts true, false, :top or :collapsed; got :$mode"))
 
 _overview_enabled(mode) = _overview_mode(mode).depth >= 0
 
-# Rendered overview entries: each plan with its nesting depth, caption, the
-# entry index of the plan it is nested in, whether it starts open, and a
-# disclosure key. The key hashes the plan's internal key, so it is the same in
-# every snapshot of a live view — unaffected by plans that appear later or by
-# labels and counts that change — and a viewer's open/closed choice can follow
-# each plan across updates. Captions are written in `texts` (`render_text`
-# keeps the English default).
+# A rendered overview entry: a plan with its nesting depth, caption, the entry
+# index of the plan it is nested in, whether it starts open, and a disclosure
+# key. The key hashes the plan's internal key, so it is the same in every
+# snapshot of a live view — unaffected by plans that appear later or by labels
+# and counts that change — and a viewer's open/closed choice can follow each
+# plan across updates. Captions are written in `texts` (`render_text` keeps the
+# English default).
+struct _OverviewEntry
+    plan::_OverviewPlan
+    depth::Int
+    caption::String
+    parent::Union{Nothing,Int}
+    open::Bool
+    key::String
+end
+
 function _overview_entries(nodes, mode, texts::TreebarTexts=_EN_TEXTS)
     (; depth, open) = _overview_mode(mode)
     limit = depth
-    limit < 0 && return ()
-    plans, plan_keys = _phase_overview_snapshot(nodes)
+    entries = _OverviewEntry[]
+    limit < 0 && return entries
     depths = Int[]
     rendered = Int[]   # per snapshot plan: its entry index, or 0 when not rendered
-    entries = Any[]
-    for (plan, plan_key) in zip(plans, plan_keys)
+    for plan in _overview_plans(nodes)
         parent = plan.parent
-        depth = isnothing(parent) ? 0 : depths[parent.plan] + 1
+        depth = isnothing(parent) ? 0 : depths[parent] + 1
         push!(depths, depth)
         if depth > limit
             push!(rendered, 0)
             continue
         end
         name = something(plan.label, _fill_text(texts.phase_plan; n=length(entries) + 1))
-        push!(entries, (; plan, depth, caption=_fill_text(texts.prepared_items; name, n=plan.items),
-            parent=isnothing(parent) ? nothing : rendered[parent.plan],
-            open=depth == 0 || open, key=string(hash(repr(plan_key)); base=36)))
+        push!(entries, _OverviewEntry(plan, depth, _fill_text(texts.prepared_items; name, n=plan.items),
+            isnothing(parent) ? nothing : rendered[parent],
+            depth == 0 || open, string(hash(plan.key); base=36)))
         push!(rendered, length(entries))
     end
     entries
