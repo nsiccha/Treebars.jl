@@ -3,7 +3,15 @@ using TestItemRunner
 @testmodule BoardFixtures begin
 using DynamicObjects, Treebars
 
-export _BOARD_GATE, _BoardTrackTest, _board_html, _board_item_html
+export _BOARD_GATE, _BoardJob, _BoardTrackTest, _board_html, _board_item_html
+
+# An app's own entry: any object with the properties of the contract.
+struct _BoardJob
+    key::Symbol
+    label::SubString{String}
+    state::String
+    meta::Vector{Pair{Symbol,Int}}
+end
 
 _board_html(node) = sprint(io -> show(io, MIME"text/html"(), node))
 
@@ -110,6 +118,11 @@ end
     @test occursin("<p class=\"treebar-board-empty\">Nothing to see.</p>", empty_html)
     @test occursin("0 running", empty_html)
     @test !occursin("treebar-board-item", empty_html)
+
+    # Any object with the same properties is an entry, in any iterable.
+    job = _BoardJob(:own, SubString("My job", 1), "running", [:tries => 2])
+    given = (; key="own", label="My job", state=:running, meta=(; tries=2))
+    @test _board_html(htmx_render_board(j for j in (job,))) == _board_html(htmx_render_board([given]))
 
     # Unknown states are a caller bug.
     @test_throws ArgumentError htmx_render_board([(; key=1, label="x", state=:paused, elapsed_ms=0)])

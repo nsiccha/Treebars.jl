@@ -280,8 +280,9 @@ function _polling_resolve(rv, status; sync=false, keep_progress=true, label, pol
         return _polling_running(status; label, poll_url, poll_interval, cancel_url, chrome, phase_overview, texts, pause)
     body = render_result(_resolved(rv))
     _warn_wrapped_response(body)
-    kept = keep_progress && !sync ? (_kept_progress(status, texts; open=false, phase_overview),) : ()
-    _polling_wrap(_polling_inner_done(body, kept...); terminal=true)
+    done = Any[body]
+    keep_progress && !sync && push!(done, _kept_progress(status, texts; open=false, phase_overview))
+    _polling_wrap(_polling_inner_done(done); terminal=true)
 end
 
 # A callback that returns a finished answer (a response, not content) has it
@@ -306,8 +307,8 @@ _warn_wrapped(body) = @warn "polling_fetchindex: render_result returned a $(name
 # Empty string when there is no status node.
 function _kept_progress(status, t::TreebarTexts; open::Bool=false, phase_overview::Union{Bool,Symbol}=false)
     isnothing(status) && return ""
-    body = (h.summary(t.progress), _htmx_render(status, t; scoped=true, phase_overview))
-    open ? h.details(class="treebar-frozen", open=true)(body...) : h.details(class="treebar-frozen")(body...)
+    body = Any[h.summary(t.progress), _htmx_render(status, t; scoped=true, phase_overview)]
+    open ? h.details(class="treebar-frozen", open=true)(body) : h.details(class="treebar-frozen")(body)
 end
 
 # Record + render a caught compute error THROUGH HTMXObjects' exported `safely`,
@@ -428,7 +429,10 @@ _badge_elapsed(node::ProgressNode, t::TreebarTexts) =
 function _poll_badge(label, status, t::TreebarTexts; pause::Bool=true)
     h.span(class="treebar-badge")(
         h.span(class="treebar-badge-strip", aria_hidden="true")(),
-        h.span(class="treebar-badge-panel")(
+        # One Vector child, as for every list here: of these eight children four
+        # are a string or a node, too many combinations for Julia to resolve
+        # the call while precompiling, so each process compiled it again.
+        h.span(class="treebar-badge-panel")(Any[
             # `pause=false`: no control at all (a visitor-facing page; see
             # `_pause`). The mirror tolerates its absence.
             pause ? _pause_button(t) : "",
@@ -444,7 +448,7 @@ function _poll_badge(label, status, t::TreebarTexts; pause::Bool=true)
             # absent span — it re-checks `querySelector` every tick.
             _root_renders_duration(status) ? "" :
                 h.span(class="treebar-badge-elapsed")(_badge_elapsed(status, t)),
-        ),
+        ]),
     )
 end
 

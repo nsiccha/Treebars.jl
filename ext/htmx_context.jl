@@ -50,8 +50,18 @@ const _CLIENT_TEXTS = (:running, :eta, :polling, :paused, :pause, :resume, :stal
     :done, :failed, :pending, :skipped, :reused, :reused_after, :interrupt,
     map(p -> p.label, _PILLS)..., :starting)
 
+# The text called `name`, typed: `getfield` with a name known only at run time
+# infers `Any`, and what is then called with it is chosen at run time.
+_text(t::TreebarTexts, name::Symbol) = getfield(t, name)::String
+
+# `ntuple` with a `Val` length, not `map`: over 32 or more names `map` infers
+# only `Tuple`, so the `JSON.json` call became a runtime dispatch. The package
+# image keeps another package's method only where a call resolved during
+# precompilation leads to it, so every process compiled the encoder on its
+# first render.
 _client_texts_json(t::TreebarTexts) =
-    JSON.json(NamedTuple{_CLIENT_TEXTS}(map(n -> getfield(t, n), _CLIENT_TEXTS)))
+    JSON.json(NamedTuple{_CLIENT_TEXTS}(
+        ntuple(i -> _text(t, _CLIENT_TEXTS[i]), Val(length(_CLIENT_TEXTS)))))
 const _EN_CLIENT_TEXTS_JSON = _client_texts_json(_EN_TEXTS)
 
 # The `data-treebar-texts` value for `t`, or `nothing` (no attribute) for the
