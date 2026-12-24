@@ -80,3 +80,27 @@ for value in (1_500_000, -72_000.0, 12.0)
     println(value, " → ", short_string(value))
 end
 ```
+
+## Files
+
+```@docs
+replace_file
+```
+
+```@example files
+using Treebars
+mktempdir() do dir
+    path = joinpath(dir, "result.txt")
+    replace_file(tmp -> write(tmp, "first"), path)
+    try
+        replace_file(path) do tmp
+            write(tmp, "half of the sec")
+            error("the writer fails")
+        end
+    catch err
+        println(err.msg, "; the file still holds: ", read(path, String))
+    end
+    replace_file(tmp -> write(tmp, "second"), path)
+    println("replaced: ", read(path, String), "; files: ", readdir(dir))
+end
+```

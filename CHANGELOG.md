@@ -11,6 +11,14 @@ floor, for example `[compat] Treebars = "0.1.1"`, so an environment that pins
 an older Treebars commit is refused when it resolves instead of failing at run
 time. Changes before 0.1.1 are recorded in the git history only.
 
+## 0.1.18
+
+- New: `replace_file(f, path)` replaces a file in one step. `f(tmp)` writes the
+  new content, which is then renamed over `path`, so a reader or a process that
+  dies never leaves `path` missing or half-written. `mv(tmp, path; force=true)`
+  does not promise that on Julia 1.10 and 1.11. An existing file keeps its
+  permission bits, and a symbolic link stays a link.
+
 ## 0.1.17
 
 - Fix: `ws_progress` and the WebSocket form of `polling_fetchindex` follow a

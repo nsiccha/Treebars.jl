@@ -13,7 +13,7 @@ export @progress, @phases, @with_progress, with_progress, with_prepared_progress
     prepare_progress!, start_progress!, skip_progress!, reuse_progress!,
     request_interrupt!, interrupt_requested, throw_if_interrupted, ProgressInterrupted,
     round2, short_string, Fraction,
-    render_text, phase_overview, snapshot_progress, ProgressSnapshot,
+    render_text, phase_overview, snapshot_progress, ProgressSnapshot, replace_file,
     mirror_progress, ProgressMirror, ProgressFrame, progress_replica, ProgressReplica, apply_frame!,
     TreebarTexts, treebar_texts, TreebarNotes, TreebarNote, treebar_notes, treebar_note, ByteSize
 
@@ -32,6 +32,7 @@ include("text.jl")
 include("client_snapshot.jl")
 include("tracking.jl")
 include("writer_threads.jl")
+include("replace_file.jl")
 include("snapshot.jl")
 include("mirror.jl")
 include("convenience.jl")
