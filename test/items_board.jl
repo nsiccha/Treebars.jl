@@ -141,7 +141,7 @@ end
     # client script intercepts to reconcile by key instead.
     html = _board_html(htmx_render_board(entries; poll_url="/jobs?state=running&x=1",
                                          poll_interval="2s", id="my-board"))
-    @test occursin("<div class=\"treebar-board-poll\" hx-get=\"/jobs?state=running&amp;x=1\" hx-trigger=\"every 2s\" hx-target=\"closest .treebar-board\" hx-swap=\"outerHTML\" hx-select=\"#my-board\"></div>", html)
+    @test occursin("<div class=\"treebar-board-poll\" hx-get=\"/jobs?state=running&amp;x=1\" hx-trigger=\"every 2s\" hx-sync=\"unset\" hx-target=\"closest .treebar-board\" hx-swap=\"outerHTML\" hx-select=\"#my-board\"></div>", html)
     @test count("hx-get", html) == 1
     # A live board shows Pause; it toggles data-paused on the board.
     @test occursin("<button class=\"treebar-board-pause\" type=\"button\"", html)

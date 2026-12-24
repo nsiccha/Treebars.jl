@@ -411,7 +411,8 @@ style and script nodes in the page. Each entry supplies these properties:
 | `href` | Optional heading link, default `nothing`. |
 
 Every update supplies the full current list. `poll_url` enables polling;
-`poll_interval` uses HTMX duration syntax. The script matches by key,
+`poll_interval` uses HTMX duration syntax. Polls do not inherit an ancestor's
+`hx-sync`. The script matches by key,
 preserves viewer choices, and removes departing items after `linger_ms`.
 Keep completed entries in the list to retain their history.
 

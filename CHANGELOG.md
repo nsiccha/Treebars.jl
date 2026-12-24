@@ -11,6 +11,16 @@ floor, for example `[compat] Treebars = "0.1.1"`, so an environment that pins
 an older Treebars commit is refused when it resolves instead of failing at run
 time. Changes before 0.1.1 are recorded in the git history only.
 
+## 0.1.19
+
+- Fix: a poller of `polling_fetchindex` and a polled `htmx_render_board` work
+  inside an element with `hx-sync`. Before, they inherited it: under
+  `hx-sync="this:replace"` every tick aborted the poll still out, so a poll
+  slower than `poll_interval` never showed its answer or the finished result,
+  and the surrounding element's own request was aborted too. Polls now ignore
+  an ancestor's `hx-sync`, and so do controls inside the running tree. The
+  finished result still inherits it.
+
 ## 0.1.18
 
 - New: `replace_file(f, path)` replaces a file in one step. `f(tmp)` writes the
