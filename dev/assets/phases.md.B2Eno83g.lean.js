@@ -1,0 +1,1 @@
+import{ht as e,kt as t,mt as r,n}from"./chunks/framework.CvxLNykw.js";var i=JSON.parse(`{"title":"Phases","description":"","frontmatter":{},"headers":[],"relativePath":"phases.md","filePath":"phases.md","lastUpdated":0}`),a=n({name:`phases.md`},[[`render`,function(n,i,a,o,s,c){return t(),r(`div`,null,[...i[0]||=[e("",24)]])}]]);export{i as __pageData,a as default};
