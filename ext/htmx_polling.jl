@@ -87,7 +87,11 @@ badge cannot flip its glyph on a finished poller.
 Poll requests deliberately inherit ancestor `hx-vals`/form values (no
 `hx-params` isolation): HTMXObjects heals a drifted poll by re-executing with
 the poll request's current arguments, which requires those arguments to reach
-the server.
+the server. They do not inherit an ancestor's `hx-sync` (the polling element
+carries `hx-sync="unset"`): inside `hx-sync="this:replace"` a poll may take
+longer than `poll_interval`, and it never cancels or holds up a request of the
+surrounding element. The same goes for controls inside the running tree; the
+finished result inherits `hx-sync` as usual.
 
 Failure path (`keep_progress=true`, default): the compute error — re-thrown by
 `fetchindex` before this callback runs (compute-at-most-once) — is caught in
@@ -499,6 +503,17 @@ _polling_wrap(inner; pausable=false, terminal=false, badge="", chrome=:auto, tex
 # heals a drifted/unknown-token poll by re-executing with the CURRENT request
 # args (current-args-wins), which only works because the current args reach
 # the server. Stripping them client-side would starve that heal path.
+#
+# `hx-sync` is the exception: a poll must not take part in the request order of
+# the element its poller stands in. Under an inherited `this:replace` htmx
+# aborts whatever that element has in flight before it sends the next poll, so
+# every tick ended a poll still out and no answer slower than a tick arrived;
+# the element's own request for changed inputs was aborted too. `this:drop` and
+# `this:abort` dropped that request while a poll was out (snag
+# put-a-poller-ren-526c67c3). `unset` leaves the poll its own element's request
+# lock. It sits on the polling element, not on the wrapper, which stays around
+# the finished result, whose own controls follow the page's rule.
+#
 # The trigger filter `[!document.hidden]` stops a backgrounded document (a
 # hidden tab or minimized window) from issuing poll requests for nobody and
 # resumes on visibility — a returning tab is at most one interval stale. The
@@ -510,6 +525,7 @@ _polling_wrap(inner; pausable=false, terminal=false, badge="", chrome=:auto, tex
 _polling_inner_running(poll_url, interval, body) = h.div(class="treebar-poller-inner",
         hx_get=string(poll_url),
         hx_trigger="every $interval [!document.hidden]",
+        hx_sync="unset",
         hx_target="this",
         hx_swap="outerHTML",
         hx_select=".treebar-poller-inner:not(.treebar-poller-inner .treebar-poller-inner):not(.treebar-terminal-content .treebar-poller-inner), .treebar-terminal-content:not(.treebar-poller-inner .treebar-terminal-content):not(.treebar-terminal-content .treebar-terminal-content), article[aria-invalid='true']:not(.treebar-poller-inner article):not(.treebar-terminal-content article)")(body)

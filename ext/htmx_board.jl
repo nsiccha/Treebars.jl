@@ -169,10 +169,13 @@ function _board(items::Vector{_BoardItem}, t::TreebarTexts; poll_url::Union{Noth
     # The poll element's hx-target/hx-select describe the no-script fallback
     # (replace the whole board); with `htmx_treebar_script` loaded, the
     # `htmx:beforeSwap` hook hands the response to the keyed reconciler instead.
+    # `hx-sync="unset"`: a poll does not take part in the request order of the
+    # element the board stands in (see `_polling_inner_running`).
     poller = isnothing(poll_url) ? "" :
         h.div(class="treebar-board-poll",
             hx_get=poll_url,
             hx_trigger="every $poll_interval",
+            hx_sync="unset",
             hx_target="closest .treebar-board",
             hx_swap="outerHTML",
             hx_select="#$(id)")()
