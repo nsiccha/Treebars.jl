@@ -123,8 +123,8 @@ figure = data(counts) *
         X=(; categories=[phase.label for phase in overview.phases]),
         Y=(; zero=true),
         Color=(; categories=string.(states), palette=["#2a78d6", "#eb6834", "#777777"])))
-include(joinpath(pkgdir(Treebars), "docs", "figures.jl")) # hide
-docs_figure(figure, "batch-phases"; # hide
+using DocsFits: fit_figure # hide
+fit_figure(figure; # hide
     caption="Finished, reused and skipped sample phases. Counts come from this run.") # hide
 ```
 

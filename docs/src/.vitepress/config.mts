@@ -1,6 +1,7 @@
 import { defineConfig, type HeadConfig } from 'vitepress'
 import { tabsMarkdownPlugin } from 'vitepress-plugin-tabs'
 import { mathjaxPlugin } from './mathjax-plugin.ts'
+import vegaHead from './vega-head.mts' // written by docs/make.jl
 import footnote from "markdown-it-footnote";
 import path from 'path'
 
@@ -29,9 +30,7 @@ export default defineConfig({
   head: [
     ...versionsHead,
     ['script', { src: `${baseTemp.base}siteinfo.js` }],
-    ['link', { rel: 'stylesheet', href: `${baseTemp.base}aov/aov.css` }],
-    ...['vega.min.js', 'vega-lite.min.js', 'vega-embed.min.js', 'aov-runtime.js']
-      .map(name => ['script', { src: `${baseTemp.base}aov/${name}` }]),
+    ...vegaHead(baseTemp.base),
     ['link', { rel: 'icon', href: 'REPLACE_ME_DOCUMENTER_VITEPRESS_FAVICON' }],
   ],
   

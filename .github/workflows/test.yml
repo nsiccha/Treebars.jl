@@ -29,29 +29,12 @@ jobs:
       - name: Install pinned test dependencies
         shell: julia --startup-file=no --project=test {0}
         run: |
-          using Pkg, TOML
-          project = Base.active_project()
-          config = TOML.parsefile(project)
-          specs = PackageSpec[]
-          # Julia 1.10 ignores [sources]. Develop all sources together, with
-          # dependency checkouts outside TestItemRunner's discovery tree.
-          for (name, source) in pop!(config, "sources")
-              path = if haskey(source, "path")
-                  normpath(dirname(project), source["path"])
-              else
-                  dir = joinpath(ENV["RUNNER_TEMP"], "$name.jl")
-                  url, rev = source["url"], source["rev"]
-                  run(`git clone --no-checkout $url $dir`)
-                  run(`git -C $dir checkout --detach $rev`)
-                  dir
-              end
-              push!(specs, PackageSpec(path=path))
-          end
-          # On newer Julia, URL sources conflict with path-based develops.
-          open(io -> TOML.print(io, config), project, "w")
-          Pkg.develop(specs)
-          Pkg.instantiate()
-          Pkg.precompile()
+          # DocsFits' shared installer. It installs the commits that test/Project.toml
+          # and its dependencies pin, on Julia 1.10 too, and stops if two pins disagree.
+          using Downloads
+          commit = "affc2da682c65bc516fe398002c1e29b933521be"
+          include(Downloads.download("https://raw.githubusercontent.com/nsiccha/DocsFits.jl/$commit/.github/install.jl"))
+          install()
       # Direct include, NOT Pkg.test: Pkg.test's 1.10 sandbox cannot resolve
       # this dep shape (unregistered direct + transitive deps). -tauto: the
       # concurrency stress item only exercises true parallelism with >= 2
