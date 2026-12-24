@@ -11,6 +11,20 @@ floor, for example `[compat] Treebars = "0.1.1"`, so an environment that pins
 an older Treebars commit is refused when it resolves instead of failing at run
 time. Changes before 0.1.1 are recorded in the git history only.
 
+## 0.1.18
+
+- New: `replace_file(f, path)` replaces a file in one step. `f(tmp)` writes the
+  new content, which is then renamed over `path`, so a reader or a process that
+  dies never leaves `path` missing or half-written. `mv(tmp, path; force=true)`
+  does not promise that on Julia 1.10 and 1.11. An existing file keeps its
+  permission bits, and a symbolic link stays a link.
+- Fix: labels made from source (`@phases`, plain loops) and the messages of the
+  macros no longer show the file and line of a macro call. Before, a label such
+  as `Threads.@threads for i = 1:n …` began with `#= /path/file.jl:12 =#`, which
+  could fill all of its 60 characters.
+- The demo app (`web/app/main.jl`) listens on this machine only. Set
+  `TREEBARS_WEB_HOST=0.0.0.0` to open it to other machines.
+
 ## 0.1.17
 
 - Fix: `ws_progress` and the WebSocket form of `polling_fetchindex` follow a

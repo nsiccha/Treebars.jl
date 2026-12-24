@@ -224,8 +224,8 @@ end
 # single shared `_phases_build`, so the two surfaces lower identically.
 # ──────────────────────────────────────────────────────────────────────────────
 
-# Shorten a statement's source to a phase label: stringify (line-numbers
-# stripped), collapse all whitespace/newlines to single spaces, truncate.
+# Shorten a statement's source to a phase label: stringify (source
+# locations stripped), collapse all whitespace/newlines to single spaces, truncate.
 const _PHASE_LABEL_MAXLEN = 60
 function _short_label(stmt)
     s = _flat_source(stmt)

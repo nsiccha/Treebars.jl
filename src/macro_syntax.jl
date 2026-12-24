@@ -135,13 +135,24 @@ function _is_threads_for(x)
     is_threads && Meta.isexpr(x.args[end], :for)
 end
 
-# Single-line source text of an AST fragment: line numbers stripped, all
+# A copy of an AST fragment to print, without source locations.
+# `Base.remove_linenums!` keeps the location each macro call carries as its
+# second argument, which prints as `#= file:line =#`; a macro call needs that
+# slot, so it is emptied, not removed.
+_unlocated(x) = x
+_unlocated(x::Expr) = _clear_macro_locations!(Base.remove_linenums!(deepcopy(x)))
+_clear_macro_locations!(x) = x
+function _clear_macro_locations!(x::Expr)
+    foreach(_clear_macro_locations!, x.args)
+    Meta.isexpr(x, :macrocall) && length(x.args) >= 2 && x.args[2] isa LineNumberNode &&
+        (x.args[2] = nothing)
+    x
+end
+
+# Single-line source text of an AST fragment: source locations stripped, all
 # whitespace/newlines collapsed. Shared by `_short_label` (@phases phase
 # labels) and `_auto_for_label` (bare-for counter labels).
-function _flat_source(x)
-    clean = x isa Expr ? Base.remove_linenums!(deepcopy(x)) : x
-    strip(replace(string(clean), r"\s+" => " "))
-end
+_flat_source(x) = strip(replace(string(_unlocated(x)), r"\s+" => " "))
 
 # Default label for an auto-instrumented bare `for` / `Threads.@threads for`:
 # the iteration variables plus the collection source IN FULL when it fits in
@@ -197,7 +208,7 @@ _toplevel_three_args(backend, label, body) =
 # `if … else … end`, so a conditional whose arms are not blocks (the ternary's
 # shape) is printed back as a ternary.
 _source(a) = string(a)
-_source(a::Expr) = _ternary_source(Base.remove_linenums!(deepcopy(a)))
+_source(a::Expr) = _ternary_source(_unlocated(a))
 _ternary_source(a) = string(a)
 _ternary_source(a::AbstractString) = repr(a)
 _ternary_source(a::Expr) =
@@ -282,7 +293,7 @@ function _warn_swallowed_markers(block::Expr)
             DOCSTRING (`Core.@doc`), not a phase marker — it will create no node and render \
             nothing. Write the macro form instead:
 
-                @progress $(label isa AbstractString ? repr(label) : string(label))
+                @progress $(label isa AbstractString ? repr(label) : _source(label))
 
             (If you really meant a docstring, this warning is expected — move it out of the \
             `@progress` block to silence it.)

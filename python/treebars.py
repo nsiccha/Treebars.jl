@@ -569,7 +569,7 @@ def _seconds_text(x):
 # os.replace swaps the file in one step, so a reader never sees half of it. On
 # Windows it fails while a reader has the file open without delete sharing,
 # Python's own open() among them; a reader holds it for milliseconds, so a few
-# tries get past it. Treebars.jl's _replace_file (src/snapshot.jl) does the same.
+# tries get past it. Treebars.jl's _replace_file (src/replace_file.jl) does the same.
 _REPLACE_TRIES = 5 if os.name == "nt" else 1
 
 

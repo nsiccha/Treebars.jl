@@ -138,22 +138,6 @@ function _write_snapshot(s::ProgressSnapshot, state)
     nothing
 end
 
-# rename(2) replaces the old file in one step. `Base.Filesystem.rename` would
-# fall back to a copy that a reader can catch half-written. On Windows the
-# rename fails while a reader has the file open; a reader holds it for
-# milliseconds, so a few tries get past it.
-function _replace_file(tmp, path)
-    tries = Sys.iswindows() ? 5 : 1
-    for attempt in 1:tries
-        err = ccall(:jl_fs_rename, Int32, (Cstring, Cstring), tmp, path)
-        err == 0 && return nothing
-        attempt == tries && throw(Base.IOError("could not replace $(repr(path)) with $(repr(tmp))", err))
-        # `sleep` waits on a `Timer`, which on the writer thread would last
-        # until thread 1 is idle again.
-        _on_snapshot_writer() ? _gc_safe_systemsleep(0.02) : sleep(0.02)
-    end
-end
-
 # After the first write a failure stops the snapshot rather than the run it
 # watches: the file only reports on the work, and a full disk should not end a
 # fit. It is logged as an error once, naming the file.
