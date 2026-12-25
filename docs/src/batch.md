@@ -115,7 +115,7 @@ nothing # hide
 figure = data(counts) *
     mapping(:phase => "Phase", :count => "Count (sample phases)";
             color=:state => "State", dodge_x=:state) * visual(BarPlot) *
-    config(width=480, height=240,
+    config(width=440, height=240,
         config=(; axis=(; labelFontSize=13, titleFontSize=14),
             legend=(; labelFontSize=13, titleFontSize=14),
             axisX=(; labelAngle=0), axisY=(; tickMinStep=1)),
