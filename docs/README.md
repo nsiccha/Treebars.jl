@@ -22,8 +22,8 @@ records the build's package, Julia version and source revision.
 Three parts are shared with our other documentation sites:
 
 - The lint and the script that draws figures come from DocsFits, at the commit
-  that `Project.toml` pins. `lint.jl` downloads the lint and needs no installed
-  package.
+  that `Project.toml` pins. `lint.jl` fetches the lint with git and needs no
+  installed package.
 - AlgebraOfVega writes the figure scripts into `src/public/aov/`, so the site
   loads nothing from another server.
 - DocumenterVitepress supplies the template files that `src/.vitepress/` and

@@ -106,6 +106,11 @@ function _board_item(item::_BoardItem, t::TreebarTexts; expanded::Bool)
         push!(shown, h.span(class="treebar-board-meta-item")(Any[
             h.span(class="treebar-board-meta-key")(k), " ", _board_value(v)]))
     end
+    over = state in (:done, :failed)
+    # No box for the tree of an item that is over and shows nothing in it, as
+    # below a polled result. An item still going keeps its box for later steps.
+    boxed = !isnothing(node) &&
+        !(over && node isa ProgressNode && _displays_nothing(node, false))
     label_node = isnothing(href) ?
         h.strong(class="treebar-board-label")(label) :
         h.a(class="treebar-board-label", href=href)(label)
@@ -120,7 +125,7 @@ function _board_item(item::_BoardItem, t::TreebarTexts; expanded::Bool)
                 _board_duration_span(state, ms, position, t),
                 isempty(shown) ? "" : h.div(class="treebar-board-meta")(shown),
             ),
-            isnothing(node) ? "" : _board_tree(node, t; open=expanded, frozen=state in (:done, :failed)),
+            boxed ? _board_tree(node, t; open=expanded, frozen=over) : "",
         ),
     )
 end

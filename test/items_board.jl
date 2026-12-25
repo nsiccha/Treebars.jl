@@ -131,6 +131,45 @@ end
     end
 end
 
+@testitem "a finished board item whose tree displays nothing has no Progress box" setup=[BoardFixtures, TreebarsTestImports] tags=[:unit, :board] begin
+    let
+    wrapper(; kw...) = initialize_progress!(:state; description="", kw...)
+    item(state, node; kw...) = _board_item_html(_board_html(htmx_render_board(
+        [(; key="job", label="Job", state, elapsed_ms=1_000, node)]; kw...)), "job")
+    boxed(html) = occursin("treebar-board-tree", html)
+
+    alone, nested = wrapper(), wrapper()
+    initialize_progress!(nested; description="")
+    hidden = initialize_progress!(wrapper(); description="Hidden", displayed=false)
+    noted, counted, stepped = wrapper(), wrapper(; N=4), wrapper()
+    update_progress!(noted, "3 rows read")
+    initialize_progress!(stepped; description="Load")
+    described = initialize_progress!(:state; description="Work")
+    shown = (noted => "3 rows read", counted => "0 / 4", stepped => "Load", described => "Work")
+
+    for expanded in (false, true)
+        for state in (:done, :failed)
+            for node in (alone, nested, hidden)
+                html = item(state, node; expanded)
+                @test !boxed(html)
+                # Nothing else of the item changes.
+                @test html == item(state, nothing; expanded)
+            end
+            for (node, text) in shown
+                html = item(state, node; expanded)
+                @test boxed(html) && occursin("treebar-frozen", html) && occursin(text, html)
+            end
+            # A `node` that is the caller's own markup is shown as given.
+            @test boxed(item(state, HTMXObjects.h.p("Own markup"); expanded))
+        end
+        # Steps can still appear in the box of an item that is not over.
+        for state in (:queued, :running), node in (alone, nested, hidden)
+            @test boxed(item(state, node; expanded))
+        end
+    end
+    end
+end
+
 @testitem "htmx_render_board polling and pause contract" setup=[BoardFixtures, TreebarsTestImports] tags=[:unit, :board] begin
     let
     entries = [(; key=1, label="one", state=:running, elapsed_ms=10)]
@@ -352,6 +391,77 @@ end
         @test get(r, "resumed", "") == "1"
         @test get(r, "count", "") == "2 running"
         finalize_progress!(root)
+    end
+    end
+end
+
+@testitem "a board item loses its empty Progress box when it ends, in a browser" setup=[BrowserFixtures, BoardFixtures, TreebarsTestImports] tags=[:unit, :board] begin
+    let
+    if !browser_tests_enabled()
+        @test_skip true
+    else
+        bare = initialize_progress!(:state; description="")
+        tree = initialize_progress!(:state; description="A tree")
+        initialize_progress!(tree, 10; description="fitting")
+        job(key, state, node) = (; key, label="Job $key", state, elapsed_ms=1000, node)
+        snap(es) = htmx_ws_render_board(es; id="b", linger_ms=100)
+        snapshots = [
+            snap([job("E", :done, bare), job("T", :running, tree), job("F", :failed, bare), job("S", :done, tree)]),
+            snap([job("E", :running, tree), job("T", :running, tree), job("F", :failed, bare)]),
+            snap([job("T", :running, tree)]),
+        ]
+        literal(s) = "'" * replace(s, "\\" => "\\\\", "'" => "\\'", "\n" => "\\n", "</" => "<\\/") * "'"
+        driver = """
+        var errors = 0;
+        window.addEventListener('error', function(){ errors += 1; });
+        window.addEventListener('load', function(){
+          var S = [$(join(map(literal, snapshots), ","))];
+          var r = {};
+          var q = function(k){ return document.querySelector('.treebar-board-item[data-treebar-key="' + k + '"]'); };
+          // Per item: no box, a closed box or an open one.
+          var boxes = function(){ return ['E','T','F','S'].map(function(k){
+            var item = q(k), d = item && item.querySelector('details');
+            return k + (!item ? '?' : !d ? '-' : d.open ? 'o' : 'c'); }).join(''); };
+          var wrapper = q('E');
+          r.start = boxes();
+          q('E').querySelector('details').open = true;
+          q('T').querySelector('details').open = true;
+          setTimeout(function(){
+            treebarUpdateBoard(S[0]);
+            r.ended = boxes();
+            r.state = q('E').dataset.treebarState + '/' + q('F').dataset.treebarState;
+            r.same = q('E') === wrapper ? 1 : 0;
+          }, 100);
+          setTimeout(function(){
+            r.settled = boxes();
+            treebarUpdateBoard(S[1]);
+            r.again = boxes();
+          }, 300);
+          setTimeout(function(){ treebarUpdateBoard(S[2]); }, 600);
+          setTimeout(function(){
+            r.left = boxes();
+            r.errors = errors;
+            var out = document.createElement('pre');
+            out.id = 'result';
+            out.textContent = Object.keys(r).map(function(k){ return k + '=' + r[k]; }).join(';');
+            document.body.appendChild(out);
+          }, 1100);
+        });
+        """
+        dom = treebar_dom(driver,
+            htmx_render_board([job("E", :running, bare), job("T", :running, tree), job("F", :running, bare),
+                job("S", :running, tree)]; id="b", live=true, linger_ms=100);
+            budget_ms=4000)
+        r = browser_values(dom)
+        @test get(r, "start", "") == "EcTcFcSc"    # a running item has its box
+        @test get(r, "ended", "") == "E-ToF-Sc"    # …the empty ones go, the others stay as they were
+        @test get(r, "settled", "") == "E-ToF-Sc"
+        @test get(r, "state", "") == "done/failed"
+        @test get(r, "same", "") == "1"
+        @test startswith(get(r, "again", ""), "EoToF-")  # a new run of E: its box is open, as it was left
+        @test get(r, "left", "") == "E?ToF?S?"     # items without a box leave like the others
+        @test get(r, "errors", "") == "0"
+        foreach(finalize_progress!, (bare, tree))
     end
     end
 end

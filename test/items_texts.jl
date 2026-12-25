@@ -436,6 +436,9 @@ end
     entries = [
         (; key=7, label="one", state=:running, elapsed_ms=3_900, node=status, meta=Pair{String,Any}["callers" => "2"]),
         (; key=8, label="two", state=:queued, elapsed_ms=0, node=nothing, meta=Pair{String,Any}["position" => 2])]
+    # Over, with a tree to show and with an empty one, which gets no box.
+    finished = [(; key, label="over", state=:done, elapsed_ms=6_100, node)
+        for (key, node) in (1 => status, 2 => initialize_progress!(:state; description=""))]
     board = (; id="jobs", empty="None.", poll_url="/jobs", poll_interval="1s", expanded=false, linger_ms=1500)
     # The page's language (English here) with no keyword, then German.
     for (language, kw) in ("English" => (;), "German" => (; texts=treebar_texts(:de)))
@@ -445,7 +448,8 @@ end
         end
         # The type of a list follows its entries: one job, also a queued one,
         # none, and entries of a shape that only this app has.
-        for (kind, list) in ("of one job" => entries[1:1], "of two jobs" => entries, "without jobs" => NamedTuple[],
+        for (kind, list) in ("of finished jobs" => finished,
+                "of one job" => entries[1:1], "of two jobs" => entries, "without jobs" => NamedTuple[],
                 "of one typed entry" => [first(entries)],
                 "of the app's own entries" => [(; key="a", label="mine", href="/a", state=:done, elapsed_ms=6_100, meta=(; owner="me", tries=2))])
             check("\$language board \$kind", htmx_render_board, list, (; board..., kw...))

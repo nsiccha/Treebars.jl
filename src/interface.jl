@@ -406,7 +406,7 @@ style and script nodes in the page. Each entry supplies these properties:
 | `label` | Job heading. |
 | `state` | `:queued`, `:running`, `:done` or `:failed`. |
 | `elapsed_ms` | Elapsed or final duration in milliseconds. |
-| `node` | Optional progress tree, default `nothing`. |
+| `node` | Optional progress tree, default `nothing`. A finished or failed job shows it only if it displays something. |
 | `meta` | Label/value pairs, default `()`. |
 | `href` | Optional heading link, default `nothing`. |
 
