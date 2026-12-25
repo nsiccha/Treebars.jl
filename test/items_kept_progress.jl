@@ -27,7 +27,8 @@ using TestItemRunner
         @test kept(root; open=true) == bare
         @test kept(root; phase_overview=true) == bare
     end
-    @test kept(initialize_progress!(:state; description="Hidden", displayed=false)) == bare
+    # The run's own node can be hidden, below a parent: a root always shows.
+    @test kept(initialize_progress!(wrapper(); description="Hidden", displayed=false)) == bare
     end
 end
 
