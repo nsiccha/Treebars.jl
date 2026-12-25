@@ -124,8 +124,9 @@ naturally — no custom OOB / HX-Retarget gymnastics.
 - `keep_progress`: keep the finished/failed tree for post-hoc inspection (default
   `true`). On success the frozen tree is appended below the result in a collapsed
   `<details>`. On failure the tree (with the failed node) is shown in an open
-  `<details>` beside the recorded error. Set `false` for the old result-only /
-  propagate-on-failure behavior; ignored on the `sync` path.
+  `<details>` beside the recorded error. A tree that displays nothing (no
+  description, step, message or counter) is left out. Set `false` for the old
+  result-only / propagate-on-failure behavior; ignored on the `sync` path.
 - `sync`: resolve now — wait for the compute and return the final fragment,
   with no poller (default `false`). The result is still wrapped in the
   `.treebar-terminal` `<div>`s: `sync` skips polling, not the wrapper. So it is
@@ -308,12 +309,20 @@ _warn_wrapped(body) = @warn "polling_fetchindex: render_result returned a $(name
 # <details> (collapsed on success — stays out of the way; open on failure —
 # failed node visible). `treebar-frozen` makes the client ticker skip it, so a
 # terminal tree still holding a "running" node is static, not counting up.
-# Empty string when there is no status node.
+# Empty string when there is no status node, or its tree displays nothing.
 function _kept_progress(status, t::TreebarTexts; open::Bool=false, phase_overview::Union{Bool,Symbol}=false)
-    isnothing(status) && return ""
+    (isnothing(status) || _displays_nothing(status, phase_overview)) && return ""
     body = Any[h.summary(t.progress), _htmx_render(status, t; scoped=true, phase_overview)]
     open ? h.details(class="treebar-frozen", open=true)(body) : h.details(class="treebar-frozen")(body)
 end
+
+# Whether the tree of a run that is over has nothing to show: no row for its
+# root (a bare wrapper, as under a route without a docstring), no displayed node
+# below it and no phase plan. A root that nobody ended counts too: it would say
+# "Starting..." below a run that is over.
+_displays_nothing(node::ProgressNode, phase_overview) = !is_displayed(node) ||
+    (_is_bare_wrapper(node) && isempty(_flatten_displayed_children(node)) &&
+     isempty(Treebars._overview_entries(node, phase_overview)))
 
 # Record + render a caught compute error THROUGH HTMXObjects' exported `safely`,
 # so a keep_progress failure gets the SAME treatment as a route-boundary throw —

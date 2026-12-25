@@ -468,6 +468,8 @@ end
         phase_overview=false, texts=treebar_texts(:en), pause=true)
     precompile(done, (Any,))
     check("finished work", done, status, (;))
+    check("finished work without a displayed step", done,
+        initialize_progress!(initialize_progress!(:state; description=""); description=""), (;))
     # What an app opts into. Plans differ in their number of phases, in named or
     # numbered phases, and one is nested in a phase of another.
     planned = initialize_progress!(status; description="Plans")
