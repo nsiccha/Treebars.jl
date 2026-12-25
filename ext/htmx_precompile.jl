@@ -19,7 +19,8 @@ using PrecompileTools: @compile_workload
     entries = [
         entry(1, :running, status, Pair{String,Any}["route" => "/job", "target" => h.code("job")]),
         entry(2, :queued, nothing, Pair{String,Any}["position" => 1]),
-        entry("own", :done, nothing, (; route="/job")),
+        entry("own", :done, status, (; route="/job")),
+        entry("empty", :done, initialize_progress!(:state; description=""), ()),   # keeps no box
         (; key="bare", label="Job", state=:failed, elapsed_ms=1_000.0)]
     board = (; id="jobs", empty="No running jobs.", poll_url="/jobs", poll_interval="1s",
         expanded=false, linger_ms=1500)

@@ -11,6 +11,13 @@ floor, for example `[compat] Treebars = "0.1.1"`, so an environment that pins
 an older Treebars commit is refused when it resolves instead of failing at run
 time. Changes before 0.1.1 are recorded in the git history only.
 
+## 0.1.21
+
+- Fix: a finished or failed item of `htmx_render_board` has no "Progress" box
+  when its tree displays nothing, as below a polled result since 0.1.20. An
+  item that is queued or running keeps its box, because steps can still appear
+  in it.
+
 ## 0.1.20
 
 - Fix: `polling_fetchindex` leaves out the kept "Progress" box when its tree
