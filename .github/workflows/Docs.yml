@@ -13,9 +13,17 @@ permissions:
   statuses: write
   actions: write        # let julia-actions/cache evict its own caches
 
+# GitHub refuses a second deployment while one is in progress.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ startsWith(github.ref, 'refs/pull/') }}
+
 jobs:
   build:
     runs-on: ubuntu-latest
+    # Only `main` puts the site online. The environment lets no other branch deploy,
+    # and it would refuse a whole pull request run that named it.
+    environment: ${{ github.ref == 'refs/heads/main' && 'github-pages' || '' }}
     steps:
       - uses: actions/checkout@v7
       - uses: julia-actions/setup-julia@v3
@@ -35,3 +43,15 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: julia --project=docs docs/make.jl
+      # Put the site online from this job. GitHub's own deployment of `gh-pages` is a
+      # second run: it waits for a machine again, and the next write to `gh-pages`
+      # cancels it while it waits.
+      - name: Fetch the published site
+        if: github.ref == 'refs/heads/main'
+        run: git clone --depth 1 --single-branch --branch gh-pages "https://github.com/$GITHUB_REPOSITORY.git" "$RUNNER_TEMP/site"
+      - uses: actions/upload-pages-artifact@v5
+        if: github.ref == 'refs/heads/main'
+        with:
+          path: ${{ runner.temp }}/site
+      - uses: actions/deploy-pages@v5
+        if: github.ref == 'refs/heads/main'
