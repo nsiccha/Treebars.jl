@@ -115,7 +115,7 @@ nothing # hide
 figure = data(counts) *
     mapping(:phase => "Phase", :count => "Count (sample phases)";
             color=:state => "State", dodge_x=:state) * visual(BarPlot) *
-    config(width=480, height=240,
+    config(width=440, height=240,
         config=(; axis=(; labelFontSize=13, titleFontSize=14),
             legend=(; labelFontSize=13, titleFontSize=14),
             axisX=(; labelAngle=0), axisY=(; tickMinStep=1)),
@@ -123,8 +123,8 @@ figure = data(counts) *
         X=(; categories=[phase.label for phase in overview.phases]),
         Y=(; zero=true),
         Color=(; categories=string.(states), palette=["#2a78d6", "#eb6834", "#777777"])))
-include(joinpath(pkgdir(Treebars), "docs", "figures.jl")) # hide
-docs_figure(figure, "batch-phases"; # hide
+using DocsFits: fit_figure # hide
+fit_figure(figure; # hide
     caption="Finished, reused and skipped sample phases. Counts come from this run.") # hide
 ```
 

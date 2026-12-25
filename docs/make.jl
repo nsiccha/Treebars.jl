@@ -1,8 +1,15 @@
 using Documenter, DocumenterVitepress, Treebars
+using AlgebraOfVega: write_vitepress_head
+using DocsFits: vitepress_theme_install
 
-include("pages.jl")
-include("lint.jl")
-lint_docs(pages)
+include("lint.jl")  # also defines `pages`
+
+# Figures: DocsFits' script draws them, and AlgebraOfVega supplies what it loads.
+# Both write into `src`, which Git ignores there. The site serves every script itself.
+let site = joinpath(@__DIR__, "src", ".vitepress")
+    vitepress_theme_install(joinpath(site, "theme"))
+    write_vitepress_head(joinpath(site, "vega-head.mts"), joinpath(@__DIR__, "src", "public"); source=:vendor)
+end
 
 makedocs(
     sitename = "Treebars.jl",

@@ -15,13 +15,19 @@ The site has four navigation groups, in this order.
 
 `make.jl` runs `lint.jl`, executes examples and checks exported docstrings.
 The batch figure comes from AlgebraOfVega and the executed `phase_overview`.
-Generated assets belong in `docs/build/`, never in git. No fits or external
-datasets are needed. The example's Reproduce footer records the build's
-package, Julia version and source revision.
+Generated assets belong in `docs/build/` or the paths in `.gitignore`, never in
+git. No fits or external datasets are needed. The example's Reproduce footer
+records the build's package, Julia version and source revision.
 
-Shared theme tokens, lint and figure embedding should move to DocsKit when
-available. This site uses VitePress defaults and local palette variables;
-it does not copy another package's theme or widgets.
+Three parts are shared with our other documentation sites:
+
+- The lint and the script that draws figures come from DocsFits, at the commit
+  that `Project.toml` pins. `lint.jl` downloads the lint and needs no installed
+  package.
+- AlgebraOfVega writes the figure scripts into `src/public/aov/`, so the site
+  loads nothing from another server.
+- DocumenterVitepress supplies the template files that `src/.vitepress/` and
+  `src/components/` do not have. Add a file there only to change it.
 
 ## Build
 

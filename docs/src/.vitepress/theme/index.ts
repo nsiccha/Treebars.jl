@@ -10,7 +10,7 @@ import {
 } from '@nolebase/vitepress-plugin-enhanced-readabilities/client'
 
 import VersionPicker from '@/VersionPicker.vue'
-import VegaFigure from '@/VegaFigure.vue'
+import { setupVegaFigures } from './docsfits-figure' // copied by docs/make.jl
 
 import { enhanceAppWithTabs } from 'vitepress-plugin-tabs/client'
 
@@ -31,7 +31,7 @@ export const Theme: ThemeConfig = {
   },
   enhanceApp({ app, router, siteData }) {
     enhanceAppWithTabs(app);
-    app.component('VegaFigure', VegaFigure);
+    setupVegaFigures(router);
     app.component('VersionPicker', VersionPicker);
   }
 }
