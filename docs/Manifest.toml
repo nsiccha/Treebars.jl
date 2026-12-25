@@ -2,7 +2,7 @@
 
 julia_version = "1.10.12"
 manifest_format = "2.0"
-project_hash = "244fe781b8baf106488bef35bbb0eadd91ef2451"
+project_hash = "5082da5d83f2a399b45fdbf09e355abaf7838260"
 
 [[deps.ANSIColoredPrinters]]
 git-tree-sha1 = "574baf8110975760d391c710b6341da1afa48d8c"
@@ -227,11 +227,11 @@ version = "0.10.2"
 
 [[deps.DocsFits]]
 deps = ["Dates", "Downloads", "DynamicObjects", "Markdown", "PrecompileTools", "SHA", "Serialization", "Tables", "Tar"]
-git-tree-sha1 = "f7983cf8f244aa60fa13a85cf98915f2fd56c0a5"
-repo-rev = "affc2da682c65bc516fe398002c1e29b933521be"
+git-tree-sha1 = "99f39d83a43ac8346e85b1840e965214a4bd7d04"
+repo-rev = "764cc2b6f0de4674fa518ec750e400be3248d474"
 repo-url = "https://github.com/nsiccha/DocsFits.jl.git"
 uuid = "66c51dce-5c3a-463d-ac68-e5e6d4c53273"
-version = "0.1.11"
+version = "0.1.12"
 weakdeps = ["AlgebraOfVega"]
 
     [deps.DocsFits.extensions]
@@ -952,7 +952,7 @@ version = "0.3.2"
 deps = ["Dates", "JSON", "OrderedCollections", "PrecompileTools"]
 path = ".."
 uuid = "e1e568c4-3a56-40a4-95fa-9b9c6c16fccb"
-version = "0.1.18"
+version = "0.1.19"
 weakdeps = ["HTMXObjects", "HTTP", "Term"]
 
     [deps.Treebars.extensions]

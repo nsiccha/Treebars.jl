@@ -12,7 +12,7 @@ Treebars = "e1e568c4-3a56-40a4-95fa-9b9c6c16fccb"
 
 [compat]
 AlgebraOfVega = "0.2.192"
-DocsFits = "0.1.11"
+DocsFits = "0.1.12"
 Documenter = "1"
 DocumenterVitepress = "0.3.14"
 NodeJS = "2.0.2"
@@ -23,7 +23,7 @@ julia = "1.10"
 
 [sources]
 Treebars = {path = ".."}
-DocsFits = {url = "https://github.com/nsiccha/DocsFits.jl", rev = "affc2da682c65bc516fe398002c1e29b933521be"}
+DocsFits = {url = "https://github.com/nsiccha/DocsFits.jl", rev = "764cc2b6f0de4674fa518ec750e400be3248d474"}
 AlgebraOfVega = {url = "https://github.com/nsiccha/AlgebraOfVega.jl", rev = "07ece98abb24e401ac9950fd1dd8517a640ca0f3"}
 HTMXObjects = {url = "https://github.com/nsiccha/HTMXObjects.jl", rev = "77eea594c26780c804c9fcdb558bf88d31ad2820"}
 DocumenterVitepress = {url = "https://github.com/nsiccha/DocumenterVitepress.jl", rev = "35f9df9da53662dfc20d7ee2f7dcc0d243e60073"}

@@ -32,7 +32,7 @@ jobs:
           # DocsFits' shared installer. It installs the commits that test/Project.toml
           # and its dependencies pin, on Julia 1.10 too, and stops if two pins disagree.
           using Downloads
-          include(Downloads.download("https://raw.githubusercontent.com/nsiccha/DocsFits.jl/affc2da682c65bc516fe398002c1e29b933521be/.github/install.jl"))
+          include(Downloads.download("https://raw.githubusercontent.com/nsiccha/DocsFits.jl/764cc2b6f0de4674fa518ec750e400be3248d474/.github/install.jl"))
           install()
       # Direct include, NOT Pkg.test: Pkg.test's 1.10 sandbox cannot resolve
       # this dep shape (unregistered direct + transitive deps). -tauto: the
