@@ -83,8 +83,13 @@ end
 
 ## Files
 
+Use `replace_file` to write the new contents in a callback. If you already
+have a complete file or symbolic link on the same filesystem, use
+`replace_staged_file` to move it into place.
+
 ```@docs
 replace_file
+replace_staged_file
 ```
 
 ```@example files
@@ -100,7 +105,9 @@ mktempdir() do dir
     catch err
         println(err.msg, "; the file still holds: ", read(path, String))
     end
-    replace_file(tmp -> write(tmp, "second"), path)
+    staged = joinpath(dir, "ready.txt")
+    write(staged, "second")
+    replace_staged_file(staged, path)
     println("replaced: ", read(path, String), "; files: ", readdir(dir))
 end
 ```

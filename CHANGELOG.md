@@ -11,6 +11,13 @@ floor, for example `[compat] Treebars = "0.1.1"`, so an environment that pins
 an older Treebars commit is refused when it resolves instead of failing at run
 time. Changes before 0.1.1 are recorded in the git history only.
 
+## 0.1.22
+
+- `replace_staged_file(source, destination)` moves a staged file or symbolic
+  link into place in one rename on the same filesystem. It keeps the file's
+  permissions or the link's exact text and replaces a destination link itself.
+  `replace_file` still writes through a destination link.
+
 ## 0.1.21
 
 - Fix: a finished or failed item of `htmx_render_board` has no "Progress" box
