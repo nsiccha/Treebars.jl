@@ -1,6 +1,9 @@
 # Web reference
 
-The HTML APIs require HTMXObjects. WebSocket transport also requires HTTP.
+Treebars activates its HTML renderers and both forms of
+[`polling_fetchindex`](@ref) when `HTMXObjects` and `HTTP` are loaded.
+HTMXObjects loads HTTP and re-exports it. For the text-only
+`ws_progress(ws, node)` observer, HTTP alone suffices.
 The [monitoring guide](monitoring.md) describes how views relate to the work
 that owns a progress tree.
 
@@ -14,6 +17,35 @@ htmx_treebar_script
 ```
 
 ## Polling and WebSockets
+
+Suppose `report` is an indexed property that returns rows for a given year.
+Both handlers receive the finished rows in a `do` block. For HTTP, return
+the fragment and have `poll_url` call the same handler for the same year.
+For a WebSocket route, pass `__ws__` as `ws` and give the page's target
+element the id `report-size`.
+
+```@example polling
+using Treebars
+using HTMXObjects: HTTP, h
+
+function poll_report(report, year, poll_url)
+    polling_fetchindex(report, year; poll_url) do rows
+        h.p("$(length(rows)) rows")
+    end
+end
+
+function stream_report(ws, report, year)
+    polling_fetchindex(ws, report, year; id="report-size") do rows
+        h.p("$(length(rows)) rows")
+    end
+end
+nothing # hide
+```
+
+If the report fails, `poll_report` returns an error article by default.
+To handle the exception yourself, add `keep_progress=false` or `sync=true`
+to the HTTP `polling_fetchindex` call. With `stream_report` the exception
+always reaches the caller.
 
 ```@docs
 polling_fetchindex
