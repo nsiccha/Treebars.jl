@@ -315,10 +315,9 @@ end
             snap([run("A"; node=root), fin("B", :done)]),             # 4: B listed again
             snap([run("A"; node=root), run("D")]),                    # 5: while paused
         ]
-        literal(s) = "'" * replace(s, "\\" => "\\\\", "'" => "\\'", "\n" => "\\n", "</" => "<\\/") * "'"
         driver = """
         window.addEventListener('load', function(){
-          var S = [$(join(map(literal, snapshots), ","))];
+          var S = $(script_json(snapshots));
           var r = {};
           var q = function(k){ return document.querySelector('.treebar-board-item[data-treebar-key="' + k + '"]'); };
           var dur = function(k){ return q(k).querySelector('.treebar-board-duration').textContent; };
@@ -410,12 +409,11 @@ end
             snap([job("E", :running, tree), job("T", :running, tree), job("F", :failed, bare)]),
             snap([job("T", :running, tree)]),
         ]
-        literal(s) = "'" * replace(s, "\\" => "\\\\", "'" => "\\'", "\n" => "\\n", "</" => "<\\/") * "'"
         driver = """
         var errors = 0;
         window.addEventListener('error', function(){ errors += 1; });
         window.addEventListener('load', function(){
-          var S = [$(join(map(literal, snapshots), ","))];
+          var S = $(script_json(snapshots));
           var r = {};
           var q = function(k){ return document.querySelector('.treebar-board-item[data-treebar-key="' + k + '"]'); };
           // Per item: no box, a closed box or an open one.

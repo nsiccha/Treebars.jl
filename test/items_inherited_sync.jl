@@ -114,7 +114,7 @@ end
         found = match(r"<pre id=\"sync-result\">([^<]*)</pre>", dom)
         @test found !== nothing
         lines = found === nothing ? ["missing"] : split(found[1], '\n')
-        @test lines[1] == "2.0.8"
+        @test lines[1] == EXPECTED_HTMX_VERSION
         rows = Dict(first(r) => r[2:end] for r in split.(lines[2:end], '|'))
         number(name, i) = parse(Int, rows[name][i])
         shows(name) = rows[name][5]

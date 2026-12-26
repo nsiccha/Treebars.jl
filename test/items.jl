@@ -3434,7 +3434,7 @@ end
         result = match(r"<pre id=\"result-rows\">([^<]*)</pre>", dom)
         @test result !== nothing
         rows = Dict(first(r) => join(r[2:end], '|') for r in split.(result === nothing ? String[] : split(result.captures[1], '\n'), '|'))
-        @test get(rows, "htmx", "") == "2.0.8"
+        @test get(rows, "htmx", "") == EXPECTED_HTMX_VERSION
         # Rows read: oobAfterSwap announcements, afterSwap announcements,
         # refreshes. 20 and 80 cells: N(N+3)/2 and N+1 announcements (htmx's
         # own count, unchanged), one refresh per swap.

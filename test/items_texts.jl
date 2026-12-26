@@ -209,11 +209,8 @@ end
                 h.div(class="treebar-poller")(ext._pause_button(texts),
                     h.div(class="treebar-poller-inner", hx_trigger="every 1s")()))
         end
-        # JSON strings are JavaScript literals; protect the surrounding script
-        # element separately from the onclick attributes exercised above.
-        expected = replace(JSON.json(words), "</" => "<\\/")
         driver = """
-        const words = $expected, checks = [];
+        const words = $(script_json(words)), checks = [];
         words.forEach(function(word, i) {
           const scope = document.getElementById('case-' + (i + 1));
           const board = scope.querySelector('.treebar-board-pause');

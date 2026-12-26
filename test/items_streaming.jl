@@ -94,10 +94,9 @@ end
         else
             finalize_progress!(initialize_progress!(root; description="checked"))
             next_frame = frame()
-            literal(s) = "'" * replace(s, "\\"=>"\\\\", "'"=>"\\'", "\n"=>"\\n", "</"=>"<\\/") * "'"
             driver = """
             window.addEventListener('load', async function(){
-                var next = $(literal(next_frame));
+                var next = $(script_json(next_frame));
                 var shown = function(){ return Array.prototype.map.call(document.querySelectorAll('.treebar-child-finished'),
                     function(el){ return getComputedStyle(el).display === 'none' ? 0 : 1; }).join(''); };
                 var r = [shown()];
