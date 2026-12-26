@@ -199,7 +199,11 @@ htmx_treebar_styles() = h.style(Raw("""
 .treebar-board-header > .treebar-freshness { flex: 1; }
 .treebar-board-count { font-size: 0.85em; color: var(--pico-muted-color, #888); }
 .treebar-phase-overview { margin-block: 0.75rem; }
-.treebar-phase-plan { overflow-x: auto; margin-block: 0.5rem; }
+.treebar-phase-plan {
+    overflow-x: auto; margin-block: 0.5rem;
+    /* Keep the phase column's intrinsic width in an auto-sized parent. */
+    container-type: inline-size; contain-intrinsic-inline-size: 8rem;
+}
 .treebar-phase-plan table { width: 100%; font-size: 0.85em; }
 .treebar-phase-plan caption { text-align: left; font-weight: 600; padding-block: 0.3rem; }
 .treebar-phase-plan th, .treebar-phase-plan td { padding: 0.3rem 0.5rem; }
@@ -224,13 +228,18 @@ htmx_treebar_styles() = h.style(Raw("""
     margin: 0; padding: 0.1rem 0.5rem; font-size: 0.7rem; line-height: 1.4;
     width: auto; cursor: pointer;
 }
-@media (max-width: 600px) {
+/* A plan can be narrow even on a wide page. Wrap whole label/count pairs,
+   allowing a translated label to set the minimum width of its cell. */
+@container (max-width: 600px) {
     .treebar-phase-plan table, .treebar-phase-plan caption, .treebar-phase-plan tbody { display: block; }
     .treebar-phase-plan thead { display: none; }
-    .treebar-phase-plan tr { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); margin-bottom: 0.5rem; }
-    .treebar-phase-plan th[scope="row"] { grid-column: 1 / -1; min-width: 0; }
-    .treebar-phase-plan td { display: flex; flex-direction: column; align-items: flex-start; padding-inline: 0.25rem; }
-    .treebar-phase-plan td::before { content: attr(data-phase-state); font-size: 0.7rem; text-transform: capitalize; overflow-wrap: anywhere; }
+    .treebar-phase-plan tr { display: flex; flex-wrap: wrap; margin-bottom: 0.5rem; }
+    .treebar-phase-plan th[scope="row"] { box-sizing: border-box; flex-basis: 100%; min-width: 0; }
+    .treebar-phase-plan td {
+        box-sizing: border-box; flex: 1 1 3.6rem; min-width: min-content; padding: 0.15rem 0.25rem;
+        display: flex; flex-direction: column; align-items: flex-start; overflow-wrap: normal;
+    }
+    .treebar-phase-plan td::before { content: attr(data-phase-label); font-size: 0.7rem; }
 }
 .treebar-board-pause {
     margin: 0; padding: 0.1rem 0.5rem; font-size: 0.7rem; line-height: 1.4;
