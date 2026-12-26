@@ -28,7 +28,8 @@ end
   leaves that directory, named `.replace_file_…`, behind.
 - The directory of `path` must exist. `path` itself need not.
 - An existing file keeps its permission bits. If `path` is a symbolic link, the
-  file it points to is replaced and the link stays.
+  file it points to is replaced and the link stays. To replace the link itself
+  or put an existing file in place, use [`replace_staged_file`](@ref).
 - On Windows a file that another handle has open cannot be replaced. The rename
   is tried again for about two seconds before its error is thrown.
 - Two writers at once do not mix their contents: the last rename wins.
@@ -43,11 +44,32 @@ function replace_file(f, path::AbstractString)
         result = f(tmp)
         isfile(tmp) || throw(ArgumentError("replace_file: the function wrote no file at the path it was given, $(repr(tmp))"))
         isfile(target) && chmod(tmp, filemode(target) & 0o777)
-        _replace_file(tmp, target, 100)
+        replace_staged_file(tmp, target)
         result
     finally
         rm(dir; recursive=true, force=true)
     end
+end
+
+"""
+    replace_staged_file(source, destination) -> destination
+
+Move a completed file or symbolic link over `destination` in one rename.
+Stage it on the same filesystem under a separate name and close it first.
+The destination directory must exist. If `destination` already exists,
+readers see the old entry or the new one without a gap.
+
+A file keeps its own permissions. A symbolic link keeps its exact text,
+so a relative link can start working only after the move. If `destination`
+is a link, the rename replaces the link itself. Neither link needs to resolve.
+Use [`replace_file`](@ref) to write through a destination link instead.
+
+On Windows, a busy file gets about two seconds of retries. A failed rename
+throws without deleting the destination or falling back to a copy.
+"""
+function replace_staged_file(source::AbstractString, destination::AbstractString)
+    _replace_file(source, destination, 100)
+    destination
 end
 
 # rename(2) replaces the old file in one step. `Base.Filesystem.rename` would

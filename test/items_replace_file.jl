@@ -1,7 +1,7 @@
 using TestItemRunner
 
-# `replace_file`: the one public way to replace a file so that neither a reader
-# nor a failed writer ever finds it missing or half-written.
+# Both public forms finish with the same rename. Only the callback form
+# follows a destination link and copies the old file's permission bits.
 
 @testitem "replace_file puts the complete new file in place and returns f's value" tags=[:unit, :files] begin
     let
@@ -95,6 +95,87 @@ end
         @test readdir(elsewhere) == ["link.txt"]
     end
     end # let (restores @testset hard scope)
+end
+
+@testitem "replace_staged_file moves the staged file and preserves both entries on failure" tags=[:unit, :files] begin
+    mktempdir() do dir
+        source = joinpath(mkdir(joinpath(dir, "stage")), "ready")
+        dest = joinpath(dir, "live")
+        write(source, "first")
+        @test replace_staged_file(source, dest) == dest
+        @test !ispath(source)
+        @test read(dest, String) == "first"
+
+        @test_throws Base.IOError replace_staged_file(source, dest)
+        @test read(dest, String) == "first"
+
+        write(source, "second")
+        taken = mkdir(joinpath(dir, "taken"))
+        write(joinpath(taken, "keep"), "kept")
+        @test_throws Base.IOError replace_staged_file(source, taken)
+        @test read(joinpath(taken, "keep"), String) == "kept"
+        @test read(source, String) == "second"
+
+        if !Sys.iswindows()
+            chmod(dest, 0o640)
+            chmod(source, 0o600)
+        end
+        @test replace_staged_file(source, dest) == dest
+        @test !ispath(source)
+        @test read(dest, String) == "second"
+        if !Sys.iswindows()
+            @test filemode(dest) & 0o777 == 0o600
+        end
+    end
+end
+
+@testitem "replace_staged_file moves links verbatim and replaces destination links themselves" tags=[:unit, :files] begin
+    if !Sys.iswindows() # creating links requires a privilege on Windows
+        mktempdir() do dir
+            source = joinpath(mkdir(joinpath(dir, "stage")), "ready")
+            dest = joinpath(dir, "live")
+            old = joinpath(dir, "old")
+            new = joinpath(dir, "new")
+            write(old, "before")
+            write(new, "after")
+            chmod(old, 0o640)
+            chmod(new, 0o600)
+            symlink("old", dest)
+            @test_throws Base.IOError replace_staged_file(source, dest)
+            @test readlink(dest) == "old"
+
+            # This link works only in the live directory.
+            symlink("./new", source)
+            @test !ispath(source)
+            @test replace_staged_file(source, dest) == dest
+            @test !islink(source)
+            @test readlink(dest) == "./new"
+            @test read(dest, String) == "after"
+            @test read(old, String) == "before"
+
+            write(source, "regular")
+            replace_staged_file(source, dest)
+            @test !islink(dest)
+            @test read(dest, String) == "regular"
+            @test read(new, String) == "after"
+
+            # A staged link that already resolves must not chmod its target.
+            chmod(dest, 0o640)
+            symlink(new, source)
+            replace_staged_file(source, dest)
+            @test readlink(dest) == new
+            @test filemode(new) & 0o777 == 0o600
+
+            symlink("missing", source)
+            replace_staged_file(source, dest)
+            @test readlink(dest) == "missing"
+            @test !islink(source)
+            symlink("old", source)
+            replace_staged_file(source, dest)
+            @test readlink(dest) == "old"
+            @test filemode(old) & 0o777 == 0o640
+        end
+    end
 end
 
 @testitem "a reader never finds the file missing or half-written while replace_file runs" setup=[LiveSnapshot] tags=[:unit, :files, :concurrency] begin
