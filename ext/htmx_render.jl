@@ -94,7 +94,7 @@ _phase_plan_table(entry, t::TreebarTexts) =
             h.thead(h.tr(h.th(scope="col")(t.phase),
                 Any[h.th(scope="col")(_overview_state_text(t, state)) for state in _OVERVIEW_STATES])),
             h.tbody(Any[h.tr(h.th(scope="row")(label),
-                Any[h.td(data_phase_state=string(state))(string(n))
+                Any[h.td(data_phase_label=_overview_state_text(t, state), data_phase_state=string(state))(string(n))
                     for (state, n) in Treebars._overview_counts(entry.plan, i)])
                 for (i, label) in enumerate(entry.plan.labels)]),
         ))

@@ -76,6 +76,9 @@ end
         @test occursin("data-phase-state=\"skipped\">1</td>", view)
         @test occursin("data-phase-state=\"reused\">1</td>", view)
         @test occursin("<th scope=\"col\">Reused</th>", view)
+        @test occursin("data-phase-label=\"Reused\"", view)
+        german = html(htmx_render(root; phase_overview=true, texts=treebar_texts(:de)))
+        @test occursin("data-phase-label=\"Wiederverwendet\"", german)
         @test occursin("treebar-children", view)
         @test occursin("treebar-pill-finished", view)
         @test length(findall("treebar-phase-overview", view)) == 1
@@ -95,6 +98,45 @@ end
         @test length(findall("treebar-phase-overview", board)) == 1
         @test occursin("treebar-board-tree", board)
         @test !occursin("treebar-phase-overview", html(htmx_render_board([entry])))
+    end
+end
+
+@testitem "Phase counts wrap with their labels in a narrow panel" setup=[BrowserFixtures] tags=[:unit, :phase_overview, :render] begin
+    using Treebars, HTMXObjects
+    if !browser_tests_enabled()
+        @test_skip true
+    else
+        root = initialize_progress!(:state; description="Batch")
+        with_prepared_phases(_ -> nothing, root, (load="Load",))
+        panel(lang) = htmx_render(root; phase_overview=true, texts=treebar_texts(lang))
+        css = HTMXObjects.h.style(Raw("""
+            body { width: 224px; overflow-wrap: anywhere; }
+            body.wide { width: 800px; }
+        """))
+        driver = raw"""
+        const plans = [...document.querySelectorAll('.treebar-phase-plan')];
+        const results = [];
+        for (const plan of plans) {
+            const cells = [...plan.querySelectorAll('tbody td')];
+            const labels = [...plan.querySelectorAll('thead th')].slice(1);
+            const lines = new Set(cells.map(c => c.getBoundingClientRect().top));
+            const readable = cells.length === 6 && cells.every((cell, i) => {
+                const label = getComputedStyle(cell, '::before');
+                return label.content === JSON.stringify(labels[i].textContent) &&
+                    label.overflowWrap === 'normal' && cell.scrollWidth <= cell.clientWidth;
+            });
+            results.push(lines.size > 1 && lines.size < 6 && readable && plan.scrollWidth <= plan.clientWidth);
+        }
+        document.body.classList.add('wide');
+        const wide = plans.every(p => p.querySelector('thead').offsetHeight > 0);
+        const out = document.createElement('pre');
+        out.id = 'result';
+        out.textContent = 'narrow=' + results.join(',') + ';wide=' + wide;
+        document.body.appendChild(out);
+        """
+        result = browser_values(treebar_dom(driver, panel(:en), panel(:de); head=(css,), budget_ms=1000))
+        @test result["narrow"] == "true,true"
+        @test result["wide"] == "true"
     end
 end
 
