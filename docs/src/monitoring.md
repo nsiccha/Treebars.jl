@@ -153,7 +153,7 @@ reading the channel can run.
 
 ## Web views
 
-Load HTMXObjects for HTML renderers and HTTP for WebSocket transport. Include
+Load both HTMXObjects and HTTP for the HTML renderers and polling. Include
 [`htmx_treebar_styles`](@ref) and [`htmx_treebar_script`](@ref) in the host page;
 then render the same state tree with [`htmx_render`](@ref). Rendering a fragment
 does not schedule work. [`polling_fetchindex`](@ref) observes an HTMXObjects

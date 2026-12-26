@@ -41,35 +41,64 @@ include("busy_retry.jl")
 include("dispatch_parent.jl")
 
 """
-    polling_fetchindex(render_result, ip, keys...; kwargs...)
+    polling_fetchindex(render_result, ip, keys...; poll_url=nothing,
+                       poll_context=nothing, poll_interval="200ms",
+                       keep_progress=true, sync=false, kwargs...)
+    polling_fetchindex(ws::WebSocket, render_result, ip, keys...;
+                       id="treebar-progress", interval=0.1, kwargs...)
 
-Generic fetchindex + HTMX polling + progress rendering pattern. Implementation
-lives in the HTMXObjects package extension — load `HTMXObjects` to activate
-it.
+Show progress as an indexed property `ip` computes a value for `keys...`.
+Load both `HTMXObjects` and `HTTP` to activate these methods. Both accept a
+`do` block as the renderer. Treebars resolves pending work before calling
+`render_result(value)`, so use the value directly. Omit the renderer to use
+`identity` for an `IndexableProperty`.
 
-Renders the running progress tree inside a `.treebar-poller` wrapper; each
-poll only swaps the inner fragment, so pill toggle state on the wrapper
-survives while work is live. Completion terminalizes the stable wrapper as
-`.treebar-terminal`, removes poll transport and controls, and leaves the
-rendered result plus any frozen progress record. Three response shapes are
-handled automatically:
+For HTTP polling, return the HTML fragment from the route. Set `poll_url` to
+the URL for the same property and keys. While work runs, htmx requests that
+URL every `poll_interval` and replaces only the inside of `.treebar-poller`,
+preserving the viewer's choices. The final fragment stops polling and the
+page script changes the wrapper to `.treebar-terminal`.
 
-- the IP's value is a `Pending` handle (compute still in flight) → renders the
-  progress tree (and an optional Stop button if `cancel_url` is provided);
-- the compute failed → `fetchindex` re-throws so HTMXObjects' route-error
-  machinery renders the exception as an error article and the polling loop
-  stops naturally;
-- the value is done → calls `render_result(rv)`.
+- By default (`keep_progress=true`, `sync=false`), success leaves a frozen
+  progress tree collapsed below the result. If the computation or renderer
+  fails, Treebars records the error through `HTMXObjects.safely` and returns
+  a final error article with the tree open. Since 0.1.20, either outcome
+  omits the Progress box when the tree has nothing to display.
+- With `keep_progress=false`, the result has no frozen tree and failures
+  propagate to the caller.
+- With `sync=true`, wait for the value and return the final HTML fragment
+  without polling or keeping a tree. Failures propagate regardless of
+  `keep_progress`. The result still has the HTML wrapper.
 
-Common kwargs:
+Use `poll_context=__self__` on a route with a `force` field to derive the
+poll URL and error context. This overrides `poll_url` and `force`, and sets
+`force=false` on subsequent polls. Without a context, you can pass `error_obj`
+and `req` for the route's error hooks and request log.
 
-- `poll_url::String` — URL to poll while running (use `query_url`).
-- `label::String` — label shown in the running-state article header.
-- `cancel_url::String` — optional URL for a "Stop" button.
-- `poll_interval::String` — HTMX polling interval (default `"200ms"`).
-- `force::Bool` — passed through to `fetchindex`; default `false`.
+Other HTTP options control the live view and where the work appears.
 
-See the HTMXObjects extension source for the full call signature.
+- Use `label` to name the work and `cancel_url` with that label to point a
+  Stop button at your own route. Stopping the work is up to that route.
+- `chrome=:quiet` collapses the expanded badge and tree to a strip.
+  `pause=false` hides the pause control. Pausing only freezes the view.
+- `parent=:auto` follows the dispatch caller when available. Pass a progress
+  node to attach the live tree there, or `nothing` to keep it separate.
+  Set `track_job=false` to skip reporting the work to HTMXObjects' job ledger.
+
+For WebSocket delivery, pass the socket from an `@ws` route as
+`polling_fetchindex(__ws__, ip, keys...) do value`. While work is pending,
+[`ws_progress`](@ref) sends the live tree every `interval` seconds. On success
+Treebars sends the rendered result as one final frame and returns `nothing`.
+Use the same `id` for the frames and the target element on the page.
+
+Since 0.1.17 the WebSocket form accepts `do` syntax and propagates both
+computation and renderer errors to the caller. A computation that fails
+while streaming sends its failed tree first. HTMXObjects logs errors that
+escape an `@ws` route. A disconnect stops delivery and lets the work finish.
+
+Both forms accept `force=false`, `phase_overview=false` and `texts=nothing`.
+See [`htmx_render`](@ref) for the display options. Other keywords pass to
+`fetchindex` along with `force`.
 """
 function polling_fetchindex end
 
