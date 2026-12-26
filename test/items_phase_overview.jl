@@ -305,10 +305,9 @@ end
             end
             poll = html(HTMXObjects.h.div(class="treebar-poller")(HTMXObjects.h.div(class="treebar-poller-inner")(
                 htmx_render(root; scoped=false, phase_overview=:collapsed))))
-            literal(s) = "'" * replace(s, "\\"=>"\\\\", "'"=>"\\'", "\n"=>"\\n", "</"=>"<\\/") * "'"
             driver = """
             window.addEventListener('load', async function(){
-                var F = [$(join(literal.(frames), ","))], P = $(literal(poll)), B = $(literal(board()));
+                var F = $(script_json(frames)), P = $(script_json(poll)), B = $(script_json(board()));
                 // Each transport replaces markup in its own task; the carried
                 // state lands before the next one, so yield after each update.
                 var settle = function(){ return new Promise(function(done){ setTimeout(done, 0); }); };
@@ -412,10 +411,9 @@ end
                 push!(snapshots, html(board()))
             end
             push!(snapshots, html(board(; enabled=false)))
-            literal(s) = "'" * replace(s, "\\"=>"\\\\", "'"=>"\\'", "\n"=>"\\n", "</"=>"<\\/") * "'"
             driver = """
             window.addEventListener('load', function(){
-                var S = [$(join(literal.(snapshots), ","))];
+                var S = $(script_json(snapshots));
                 var item = document.querySelector('.treebar-board-item');
                 item._owned = true;
                 item.querySelector('details').open = true;

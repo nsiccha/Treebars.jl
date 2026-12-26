@@ -823,21 +823,23 @@ htmx_treebar_script() = h.script(Raw("""
     // English durations are short_duration's ("0s", "13.9s", "1h",
     // "2 days 3h"); other units take fmt's bands, as the server's
     // _duration_text does.
-    var PERIODS = [[604800000, 'week'], [86400000, 'day'], [3600000, 'h'], [60000, 'm'], [1000, 's'], [1, 'ms']];
+    var LONG_UNITS = $(JSON.json(Treebars._LONG_UNITS));
     var UNIT_KEYS = $(JSON.json(Treebars._UNIT_KEYS));
-    function tenths(ms){ return String(Math.floor(ms / 100) / 10) + 's'; }
     function shortDuration(ms){
         if (ms === 0) return '0s';
-        if (ms < 60000) return ms < 100 ? ms + 'ms' : tenths(ms);
-        var parts = [], rest = ms;
-        PERIODS.forEach(function(p){
-            var v = Math.floor(rest / p[0]);
-            rest -= v * p[0];
-            if (!v) return;
-            parts.push(p[1] === 'week' || p[1] === 'day' ? v + ' ' + p[1] + (v === 1 ? '' : 's') :
-                p[1] === 'ms' ? (v >= 100 ? tenths(v) : v + 'ms') : v + p[1]);
-        });
-        return parts.slice(0, 2).join(' ');
+        if (ms < 0) return ms + 'ms';
+        if (ms < 60_000) return fmt(ms, EN);
+        var parts = [];
+        for (var i = 0; i < LONG_UNITS.length; i++){
+            var size = LONG_UNITS[i][0], unit = LONG_UNITS[i][1];
+            var n = Math.floor(ms / size);
+            ms %= size;
+            if (!n) continue;
+            parts.push(n + unit + (n > 1 && unit[0] === ' ' ? 's' : ''));
+            if (parts.length === 2) return parts.join(' ');
+        }
+        if (ms) parts.push(fmt(ms, EN));
+        return parts.join(' ');
     }
     // A negative figure (a clock stepped back) prints as the server prints
     // it: as is in English, as 0 in other units.

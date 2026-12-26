@@ -98,7 +98,10 @@ end
 @testmodule BrowserFixtures begin
     using Treebars: htmx_treebar_styles, htmx_treebar_script
     using HTMXObjects: h, Raw, vendor_head, copy_vendorfiles
-    export browser_tests_enabled, browser_dom, treebar_dom, browser_values
+    export browser_tests_enabled, browser_dom, treebar_dom, browser_values, EXPECTED_HTMX_VERSION
+
+    # Check the browser actually loaded the release these interaction tests exercise.
+    const EXPECTED_HTMX_VERSION = "2.0.8"
 
     browser_tests_enabled() = get(ENV, "TREEBARS_BROWSER_TESTS", "") == "1"
 

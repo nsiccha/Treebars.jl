@@ -31,7 +31,6 @@ _board_get(@nospecialize(entry::NamedTuple), name::Symbol, @nospecialize(default
     isdefined(entry, name) ? getfield(entry, name) : default
 
 # `meta` is a NamedTuple / Dict of label => value, or any iterable of Pairs.
-_board_meta_pairs(meta::AbstractDict) = Pair{String,Any}[Pair{String,Any}(string(k), v) for (k, v) in meta]
 _board_meta_pairs(::Nothing) = Pair{String,Any}[]
 _board_meta_pairs(meta) = Pair{String,Any}[Pair{String,Any}(string(first(p)), last(p)) for p in meta]
 _board_meta_pairs(@nospecialize(meta::NamedTuple)) = _board_meta_pairs(Treebars._named_values(meta))
@@ -40,18 +39,17 @@ _board_meta_pairs(@nospecialize(meta::NamedTuple)) = _board_meta_pairs(Treebars.
 # through a call resolved here.
 _board_text(@nospecialize(v)) = v isa Int ? string(v) : string(v)::String
 
-_board_key(@nospecialize(entry)) = _board_text(_board_field(entry, :key))
 # A required property: a missing one is the error `entry.name` gives.
 _board_field(@nospecialize(entry), name::Symbol) = getproperty(entry, name)
 _board_field(@nospecialize(entry::NamedTuple), name::Symbol) = getfield(entry, name)
 
-function _BoardItem(@nospecialize(entry))
+function _BoardItem(key::String, @nospecialize(entry))
     given = _board_field(entry, :state)
     state = Symbol(given)::Symbol
     state in _BOARD_STATES || throw(ArgumentError(
         "board entry state must be one of $(_BOARD_STATES) (got $(repr(given)))"))
     href = _board_get(entry, :href, nothing)
-    _BoardItem(_board_key(entry), _board_text(_board_field(entry, :label)), state,
+    _BoardItem(key, _board_text(_board_field(entry, :label)), state,
         _board_ms(_board_get(entry, :elapsed_ms, 0))::Int, _board_get(entry, :node, nothing),
         isnothing(href) ? nothing : _board_text(href),
         _board_meta_pairs(_board_get(entry, :meta, nothing))::Vector{Pair{String,Any}})
@@ -158,10 +156,10 @@ function htmx_render_board(@nospecialize(entries); poll_url=nothing, poll_interv
     # `svec` is a builtin: a list of a new type is read without compiling its
     # `iterate`.
     for entry in Core.svec(entries...)
-        key = _board_key(entry)
+        key = _board_text(_board_field(entry, :key))
         key in seen && continue
         push!(seen, key)
-        push!(items, _BoardItem(entry))
+        push!(items, _BoardItem(key, entry))
     end
     _board(items, t; poll_url=isnothing(poll_url) ? nothing : string(poll_url)::String,
         poll_interval=string(poll_interval)::String, empty=something(empty, t.no_jobs),

@@ -273,7 +273,7 @@ end
         extra = Dict(first(r) => join(r[2:end], '|') for r in split.(lines, '|') if !all(isdigit, first(r)))
         row(t) = get(rows, t, fill("missing", 5))
         attempts(t) = parse(Int, row(t)[1])
-        @test get(extra, "htmx", "") == "2.0.8"
+        @test get(extra, "htmx", "") == EXPECTED_HTMX_VERSION
         # Before any push the poller polls.
         @test attempts(950) >= 3
         # 1.05s: the first push shows its answer and suspends the polls.
@@ -464,7 +464,7 @@ end
         # A flat reading of the report: no JSON package in the test env.
         field(key) = (m = match(Regex("\"$key\":(\"[^\"]*\"|[^,}]+)"), text); m === nothing ? "missing" : strip(m[1], '"'))
         errors_of(name) = (m = match(Regex("\"$name\":\\[([^\\]]*)\\]"), text); m === nothing ? String[] : String.(strip.(split(m[1], ','), '"')))
-        @test field("htmx") == "2.0.8"
+        @test field("htmx") == EXPECTED_HTMX_VERSION
         # The in-flight poll is never aborted, and ending it reports nothing.
         @test field("aborted") == "0"
         for name in ("plain", "paused", "heartbeat", "back", "backlate", "nested")
@@ -686,7 +686,7 @@ end
             JSON.parse(replace(found.captures[1], "&amp;" => "&"))
         rows = report["rows"]
         counts = report["counts"]
-        @test get(report, "htmx", "") == "2.0.8"
+        @test get(report, "htmx", "") == EXPECTED_HTMX_VERSION
         # A pushed answer's offer reads as a poll answer's does: same event,
         # same fields, apart from the request that did not run.
         none = Dict{String,Any}("describe" => Dict(), "pushed" => "no offer", "xhr" => "no offer")
