@@ -285,8 +285,14 @@ end
     finally
         notify(_BOARD_GATE[])
     end
-    ledger && @test timedwait(() -> isempty(mine("Board job")) ||
-                              only(mine("Board job")).state !== :running, 10.0) === :ok
+    if ledger
+        stopped = timedwait(10.0) do
+            # A finished job can disappear between two reads of the ledger.
+            jobs = mine("Board job")
+            isempty(jobs) || only(jobs).state !== :running
+        end
+        @test stopped === :ok
+    end
     finalize_progress!(app.__status__)
     end
 end
