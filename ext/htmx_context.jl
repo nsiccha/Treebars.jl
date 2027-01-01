@@ -1,14 +1,43 @@
 # The texts a render writes in (`treebar_texts`). An explicit `texts=` wins;
-# left out, the language of the HTMXObjects answer being rendered decides: the
-# `__lang__` its route's mount chain declares, read through
-# `HTMXObjects.page_lang()`. An HTMXObjects generation without that accessor,
-# or a render outside any answer, writes English. Each public entry point
-# resolves once and threads the value down, so one render speaks one language.
+# left out, the HTMXObjects answer being rendered decides. Its language, the
+# `__lang__` its route's mount chain declares (`HTMXObjects.page_lang()`),
+# picks the built-in texts, and the app's own texts for that language replace
+# them: the `__progress_texts__` the chain declares, read through
+# `HTMXObjects.page_progress_texts()` (snag an-app-s-own-pro-60ae5bae). An
+# HTMXObjects generation without one of these accessors declares nothing there,
+# and a render outside any answer writes the built-in English. Each public
+# entry point resolves once and threads the value down, so one render speaks
+# one language.
 _page_lang() = isdefined(HTMXObjects, :page_lang) ? HTMXObjects.page_lang() : nothing
-_texts(::Nothing) = _lang_texts(_page_lang())
+_page_texts() = isdefined(HTMXObjects, :page_progress_texts) ? HTMXObjects.page_progress_texts() : nothing
+_texts(::Nothing) = _declared_texts(_page_texts(), _lang_texts(_page_lang()))::TreebarTexts
 _texts(texts::TreebarTexts) = texts
 _texts(texts) = throw(ArgumentError(string(
     "texts must be a TreebarTexts, e.g. treebar_texts(:de); got ", repr(texts))))
+
+# The texts a page declares (one `TreebarTexts`, or a tuple with one per
+# language) for the language of `builtin`, or `builtin` when it declares none.
+# The language stays the page's: words in another one are not used.
+_declared_texts(::Nothing, builtin::TreebarTexts) = builtin
+_declared_texts(own::TreebarTexts, builtin::TreebarTexts) = own.locale === builtin.locale ? own : builtin
+# Read by builtins, a tuple of any length compiles nothing on the thread that
+# answers the first poll.
+function _declared_texts(@nospecialize(declared::Tuple), builtin::TreebarTexts)
+    found = nothing
+    for i in 1:nfields(declared)
+        own = getfield(declared, i)
+        own isa TreebarTexts || _declared_texts_error(declared)
+        own.locale === builtin.locale || continue
+        isnothing(found) || throw(ArgumentError(string(
+            "`__progress_texts__` declares two texts for the language ", repr(own.locale), "; declare one per language")))
+        found = own
+    end
+    isnothing(found) ? builtin : found
+end
+_declared_texts(declared, ::TreebarTexts) = _declared_texts_error(declared)
+_declared_texts_error(@nospecialize(declared)) = throw(ArgumentError(string(
+    "`__progress_texts__` must be a TreebarTexts, e.g. treebar_texts(:en; polling=\"Calculating\"), ",
+    "or a tuple with one per language; got ", repr(declared))))
 
 # Whether a live region shows its pause/play control (`pause=`): the poller
 # badge's ❚❚ and a live board's Pause. An explicit Bool wins; left out, the

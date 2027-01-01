@@ -217,7 +217,8 @@ const _TEXT_LOCALES = (
 
 Select English (`:en`) or German (`:de`) renderer text, optionally replacing
 words by keyword. All HTML renderers accept this as `texts`. With no explicit
-selection, HTML follows the HTMXObjects page language when available.
+selection, HTML follows the HTMXObjects page: its language, and the texts the
+app declares for that language as `__progress_texts__` on its root struct.
 
 Pass a package's [`TreebarNotes`](@ref) table paired with a named tuple to
 replace its note templates. Unknown locales, names or placeholders raise
@@ -461,9 +462,13 @@ _isempty_text(::TreebarNote) = false
 _same_notes(a::TreebarNotes, b::TreebarNotes) = a === b || a.fingerprint == b.fingerprint
 
 _note_text_template(::Nothing, name::Symbol, t::TreebarTexts) = getfield(t, name)
+# An app's words are a named tuple of a type of their own. Read by builtins, as
+# in `_named_values`, they compile nothing in the first poll that shows them.
 function _note_text_template(notes::TreebarNotes, name::Symbol, t::TreebarTexts)
-    for (table, words) in t.notes
-        _same_notes(table, notes) && haskey(words, name) && return words[name]
+    for i in 1:nfields(t.notes)
+        own = getfield(t.notes, i)::Pair{TreebarNotes,NamedTuple}
+        words = own.second
+        _same_notes(own.first, notes) && isdefined(words, name) && return getfield(words, name)::String
     end
     en = notes.words[:en]
     get(get(notes.words, t.locale, en), name, en[name])

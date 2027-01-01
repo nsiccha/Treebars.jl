@@ -94,6 +94,24 @@ treebar_notes
 treebar_note
 ```
 
+Set an app's own words once, on its root struct. Every tree, poller and job
+board on its pages then uses them:
+
+```@example words
+using Treebars
+using HTMXObjects: @htmx
+
+@htmx struct App
+    __progress_texts__ = treebar_texts(:en; polling="Calculating")
+end
+nothing # hide
+```
+
+The words count for the language they are written in, and the page's language
+(`__lang__`) picks the language. For an app in several languages, declare a
+tuple with one `treebar_texts` each. This needs an HTMXObjects that provides
+`HTMXObjects.page_progress_texts()`.
+
 A package can declare messages independently of their display language.
 Text output uses English; HTML selects its language at render time.
 
