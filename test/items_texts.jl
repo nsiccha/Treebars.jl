@@ -513,7 +513,9 @@ end
             (; label="Job", poll_url="/poll", poll_interval="1s", cancel_url="/stop",
                chrome=:auto, phase_overview=false, texts=own, pause=true))
     end
-    choose(@nospecialize(declared)) = EXT._declared_texts(Base.inferencebarrier(declared), treebar_texts(:en)).polling
+    # Asserts the type as `_texts` does: reading a field of an untyped value compiles.
+    choose(@nospecialize(declared)) =
+        (EXT._declared_texts(Base.inferencebarrier(declared), treebar_texts(:en))::TreebarTexts).polling
     precompile(choose, (Any,))
     check("one declared text", choose, own, (;))
     check("declared texts in two languages", choose, (treebar_texts(:de), own), (;))
