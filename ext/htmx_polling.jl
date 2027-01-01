@@ -166,9 +166,10 @@ naturally — no custom OOB / HX-Retarget gymnastics.
   own operation transport passes `false` — it records its jobs itself.
 - `texts`: the [`TreebarTexts`](@ref) every word of the poller is written in —
   badge status, pause control, Stop button, interim header, durations, pills
-  and the kept tree. Left at `nothing` it follows the page language of the
-  HTMXObjects answer (`__lang__`, see [`htmx_render`](@ref)); the wrapper
-  carries the words the page script writes between polls.
+  and the kept tree. Left at `nothing` it follows the HTMXObjects answer: its
+  page language (`__lang__`) and the app's own words for it
+  (`__progress_texts__`, see [`htmx_render`](@ref)). The wrapper carries the
+  words the page script writes between polls.
 - `pause`: whether the badge shows its ❚❚ pause/play control. Left at
   `nothing` it follows the page, like `texts`: under an HTMXObjects route whose
   mount chain declares `__progress_pause__ = false` (read through

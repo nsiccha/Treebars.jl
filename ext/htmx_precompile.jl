@@ -37,6 +37,10 @@ using PrecompileTools: @compile_workload
         htmx_ws_render(node; id="work", kw...)
         node_to_html(htmx_render_board(Base.inferencebarrier(entries); board..., kw...))
     end
+    # A page that declares its own words, for one language or for several.
+    for declared in (nothing, de, (_EN_TEXTS, de))
+        _declared_texts(Base.inferencebarrier(declared), _EN_TEXTS)
+    end
     # As an app calls them itself, with few keywords.
     htmx_ws_render(Base.inferencebarrier(status))
     node_to_html(htmx_render_board(Base.inferencebarrier(entries)))

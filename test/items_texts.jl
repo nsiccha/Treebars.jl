@@ -388,6 +388,46 @@ end
     end
 end
 
+# An app declares its words once, as `__progress_texts__` on its root struct
+# (snag an-app-s-own-pro-60ae5bae). HTMXObjects hands the declaration over as
+# `page_progress_texts()`, and its own tests cover the way from the struct to a
+# running poller; these are the rules for choosing from it.
+@testitem "Declared texts: the app's words, in the page's language" setup=[TreebarsTestImports, PackageNotes] tags=[:unit, :render] begin
+    let
+    ext = Base.get_extension(Treebars, :HTMXObjectsExt)
+    en, de = treebar_texts(:en), treebar_texts(:de)
+    own = treebar_texts(:en, notes => (from_disk = "Reading the fit",); polling="Calculating")
+    eigene = treebar_texts(:de, notes => (from_disk = "Anpassung wird gelesen",))
+    pick = ext._declared_texts
+    # Nothing declared: the built-in words of the page's language.
+    @test pick(nothing, en) === en
+    @test pick(nothing, de) === de
+    # Declared words count for the language they are written in.
+    @test pick(own, en) === own
+    @test pick(own, de) === de
+    # One per language, in any order; a language left out keeps the built-in words.
+    for declared in ((own, eigene), (eigene, own))
+        @test pick(declared, en) === own
+        @test pick(declared, de) === eigene
+    end
+    @test pick((eigene,), en) === en
+    # A package's note and Treebars' own words both follow.
+    @test note_text(notes(:from_disk; size=ByteSize(1)), pick(own, en)) == "Reading the fit"
+    @test pick(own, en).polling == "Calculating"
+
+    # Refused: what is no TreebarTexts, and two for the page's language.
+    for bad in (:en, "Calculating", (; polling="Calculating"), [own], (own, :de))
+        @test_throws ArgumentError pick(bad, en)
+    end
+    @test_throws ArgumentError pick((own, en), en)
+
+    # Outside any page nothing is declared, and an explicit `texts=` wins anyway.
+    @test ext._page_texts() === nothing
+    @test ext._texts(nothing) === en
+    @test ext._texts(own) === own
+    end
+end
+
 @testitem "Package notes on the :term backend are English" setup=[TermTestImports, PackageNotes] tags=[:unit, :term] begin
     let
         root = initialize_progress!(:term)
@@ -463,6 +503,20 @@ end
             (; label, poll_url="/poll", poll_interval="1s", cancel_url="/stop",
                chrome, phase_overview=false, texts=treebar_texts(locale), pause=true))
     end
+    # An app's own words for such a note, which it declares once for its pages.
+    table = treebar_notes(en=(; loading="Loading packages: {packages}"))
+    waiting = initialize_progress!(status; description="")
+    update_progress!(waiting, table(:loading; packages="A, B"))
+    own = treebar_texts(:en, table => (; loading="Starting the app"); polling="Calculating")
+    for (kind, node) in ("status" => status, "waiting" => waiting)
+        check("\$kind poller in the app's words", EXT._polling_running, node,
+            (; label="Job", poll_url="/poll", poll_interval="1s", cancel_url="/stop",
+               chrome=:auto, phase_overview=false, texts=own, pause=true))
+    end
+    choose(@nospecialize(declared)) = EXT._declared_texts(Base.inferencebarrier(declared), treebar_texts(:en)).polling
+    precompile(choose, (Any,))
+    check("one declared text", choose, own, (;))
+    check("declared texts in two languages", choose, (treebar_texts(:de), own), (;))
     # Work that is done by the first poll answers with its kept tree.
     done(@nospecialize(node)) = EXT._polling_resolve("done", Base.inferencebarrier(node); render_result=identity,
         label="Job", poll_url="/poll", poll_interval="1s", cancel_url="/stop", chrome=:auto,

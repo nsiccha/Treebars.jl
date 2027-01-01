@@ -11,6 +11,18 @@ floor, for example `[compat] Treebars = "0.1.1"`, so an environment that pins
 an older Treebars commit is refused when it resolves instead of failing at run
 time. Changes before 0.1.1 are recorded in the git history only.
 
+## 0.1.23
+
+- An app declares its own progress words once, as `__progress_texts__` on its
+  root struct: one `treebar_texts(…)`, or a tuple with one per language. Every
+  tree, poller and job board drawn for its answers uses them, words for other
+  packages' notes included (`treebar_texts(:en, table => (…))`). The page's
+  language still decides which language is shown, and an explicit `texts=`
+  still wins. This needs an HTMXObjects that hands the declaration over, as
+  `HTMXObjects.page_progress_texts()`; with an older one nothing changes.
+- Fix: an app's own words for a package's note no longer make the first poll of
+  a process compile (30 ms measured on Julia 1.10).
+
 ## 0.1.22
 
 - `replace_staged_file(source, destination)` moves a staged file or symbolic

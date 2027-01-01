@@ -179,8 +179,9 @@ Viewer disclosure choices survive updates when the client script is loaded.
 
 `texts` selects [`TreebarTexts`](@ref). With `nothing`, use the HTMXObjects
 page language when available: German for `de` or `de-*`, English otherwise.
-All HTML renderers use this language convention. A missing state node raises
-an error; initialize the application's status tree before rendering it.
+Texts the page declares for that language as `__progress_texts__` replace the
+built-in ones. All HTML renderers use this convention. A missing state node
+raises an error; initialize the application's status tree before rendering it.
 """
 htmx_render(p; kwargs...) = error("No implementation loaded for htmx_render($(typeof(p)); kwargs...)")
 
