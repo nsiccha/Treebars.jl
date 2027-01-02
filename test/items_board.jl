@@ -258,25 +258,22 @@ end
 
     _BOARD_GATE[] = Base.Event()
     app = _BoardTrackTest()
-    ledger = isdefined(HTMXObjects, :track_job!) && isdefined(HTMXObjects, :runtime_jobs)
-    tracker = ledger ? HTMXObjects.runtime_tracker() : nothing
-    mine(label) = ledger ? filter(j -> j.label == label, HTMXObjects.runtime_jobs(tracker)) : []
+    tracker = HTMXObjects.runtime_tracker()
+    mine(label) = filter(j -> j.label == label, HTMXObjects.runtime_jobs(tracker))
     try
-        # An unresolved handle emits a poller and — when this HTMXObjects has
-        # the ledger — one running job, counted once more per follow-up poll.
+        # An unresolved handle emits a poller and one running job, counted once
+        # more per follow-up poll.
         running = _board_html(polling_fetchindex(identity, app.gated, :k1; poll_url="/p", label="Board job"))
         @test occursin("treebar-poller-inner", running)
-        if ledger
-            # The ledger lists a running job once it is 0.1 s old (HTMXObjects'
-            # grace period: shorter executions are requests, not jobs), and a
-            # warm, fast runner renders the poller sooner than that.
-            @test timedwait(() -> length(mine("Board job")) == 1, 10.0) === :ok
-            job = only(mine("Board job"))
-            @test job.state === :running
-            @test job.progress !== nothing
-            polling_fetchindex(identity, app.gated, :k1; poll_url="/p", label="Board job")
-            @test only(mine("Board job")).polls == 1
-        end
+        # The ledger lists a running job once it is 0.1 s old (HTMXObjects'
+        # grace period: shorter executions are requests, not jobs), and a
+        # warm, fast runner renders the poller sooner than that.
+        @test timedwait(() -> length(mine("Board job")) == 1, 10.0) === :ok
+        job = only(mine("Board job"))
+        @test job.state === :running
+        @test job.progress !== nothing
+        polling_fetchindex(identity, app.gated, :k1; poll_url="/p", label="Board job")
+        @test only(mine("Board job")).polls == 1
         # `track_job=false` (HTMXObjects' own transport) records nothing.
         polling_fetchindex(identity, app.gated, :k2; poll_url="/p", label="Untracked job", track_job=false)
         @test isempty(mine("Untracked job"))
@@ -285,14 +282,12 @@ end
     finally
         notify(_BOARD_GATE[])
     end
-    if ledger
-        stopped = timedwait(10.0) do
-            # A finished job can disappear between two reads of the ledger.
-            jobs = mine("Board job")
-            isempty(jobs) || only(jobs).state !== :running
-        end
-        @test stopped === :ok
+    stopped = timedwait(10.0) do
+        # A finished job can disappear between two reads of the ledger.
+        jobs = mine("Board job")
+        isempty(jobs) || only(jobs).state !== :running
     end
+    @test stopped === :ok
     finalize_progress!(app.__status__)
     end
 end

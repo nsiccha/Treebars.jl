@@ -373,12 +373,10 @@ end
     @test occursin("— from disk: 26.9 MB", render_text(root))
 
     # Left out, `texts` follows the answer's page language (HTMXObjects page_lang()).
-    if isdefined(HTMXObjects, :_with_page_lang)
-        @test occursin("aus dem Zwischenspeicher (26,9 MB)",
-            HTMXObjects._with_page_lang(() -> html(htmx_render(root)), "de"))
-        @test occursin("from disk: 26.9 MB",
-            HTMXObjects._with_page_lang(() -> html(htmx_render(root)), "en"))
-    end
+    @test occursin("aus dem Zwischenspeicher (26,9 MB)",
+        HTMXObjects._with_page_lang(() -> html(htmx_render(root)), "de"))
+    @test occursin("from disk: 26.9 MB",
+        HTMXObjects._with_page_lang(() -> html(htmx_render(root)), "en"))
     # A poller and a WebSocket frame fill notes the same way.
     poller = html(ext._polling_running(root; label="Lieferflächen", poll_url="/poll",
         poll_interval="200ms", cancel_url="", texts=de))
@@ -389,9 +387,9 @@ end
 end
 
 # An app declares its words once, as `__progress_texts__` on its root struct
-# (snag an-app-s-own-pro-60ae5bae). HTMXObjects hands the declaration over as
-# `page_progress_texts()`, and its own tests cover the way from the struct to a
-# running poller; these are the rules for choosing from it.
+# (snag an-app-s-own-pro-60ae5bae). HTMXObjects checks the declaration and hands
+# it over as `page_progress_texts()`, and its own tests cover the way from the
+# struct to a running poller; these are the rules for choosing from it.
 @testitem "Declared texts: the app's words, in the page's language" setup=[TreebarsTestImports, PackageNotes] tags=[:unit, :render] begin
     let
     ext = Base.get_extension(Treebars, :HTMXObjectsExt)
@@ -415,11 +413,11 @@ end
     @test note_text(notes(:from_disk; size=ByteSize(1)), pick(own, en)) == "Reading the fit"
     @test pick(own, en).polling == "Calculating"
 
-    # Refused: what is no TreebarTexts, and two for the page's language.
-    for bad in (:en, "Calculating", (; polling="Calculating"), [own], (own, :de))
-        @test_throws ArgumentError pick(bad, en)
+    # A render without `texts=` asks the page.
+    for (lang, words) in ("en" => own, "de-CH" => eigene)
+        page = merge(HTMXObjects._page_meta(), (; lang, progress_texts=(eigene, own)))
+        @test HTMXObjects._with_page_meta(() -> ext._texts(nothing), page) === words
     end
-    @test_throws ArgumentError pick((own, en), en)
 
     # Outside any page nothing is declared, and an explicit `texts=` wins anyway.
     @test ext._page_texts() === nothing

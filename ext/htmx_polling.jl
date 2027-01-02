@@ -2,14 +2,11 @@
 # explicitly-passed `req` is the most local statement of dispatch context,
 # and it survives the spawned-task boundary that task-local storage does not
 # cross on Julia 1.10), else the ambient node `dispatch` bound, else
-# detached. The `applicable` guard keeps this inert on HTMXObjects
-# generations predating the public `dispatch_parent` accessor (and on
-# non-request `req` values): no resolve, no throw — the poller just stays
-# detached, exactly as before. The `parent isa ProgressNode` filter at the
-# attach site stays the single type gate for whatever this returns.
+# detached. A `req` that is no request has no dispatch node. The
+# `parent isa ProgressNode` filter at the attach site stays the single type
+# gate for whatever this returns.
 function _polling_default_parent(req)
-    if req !== nothing && isdefined(HTMXObjects, :dispatch_parent) &&
-            applicable(HTMXObjects.dispatch_parent, req)
+    if req isa HTTP.Request
         node = HTMXObjects.dispatch_parent(req)
         node !== nothing && return node
     end
@@ -181,12 +178,11 @@ naturally — no custom OOB / HX-Retarget gymnastics.
 - `pause`: whether the badge shows its ❚❚ pause/play control. Left at
   `nothing` it follows the page, like `texts`: under an HTMXObjects route whose
   mount chain declares `__progress_pause__ = false` (read through
-  `HTMXObjects.page_progress_pause()`, on an HTMXObjects that provides it) the
-  poller has no pause control, which is what a visitor-facing app wants, since
-  pausing only freezes the display while the work runs on. Otherwise the
-  control shows. `true` / `false` decide for this poller; anything else throws
-  `ArgumentError`. The status word, bar, elapsed time, freshness note and any
-  Stop button stay either way.
+  `HTMXObjects.page_progress_pause()`) the poller has no pause control, which is
+  what a visitor-facing app wants, since pausing only freezes the display while
+  the work runs on. Otherwise the control shows. `true` / `false` decide for
+  this poller; anything else throws `ArgumentError`. The status word, bar,
+  elapsed time, freshness note and any Stop button stay either way.
 - `kwargs...`: passed through to `fetchindex`
 """
 function polling_fetchindex(render_result, ip, keys...; poll_context=nothing, poll_url=nothing, label=nothing, force=false, poll_interval="200ms", cancel_url="", sync=false, keep_progress=true, show_failed_progress=Returns(true), error_obj=nothing, req=nothing, parent=:auto, chrome=:auto, track_job=true, phase_overview::Union{Bool,Symbol}=false, texts=nothing, pause=nothing, kwargs...)
@@ -258,13 +254,11 @@ _resolved(rv) = _is_handle(rv) ? _resolved(fetch(rv)) : rv
 
 # Report a hand-rolled poller's in-flight compute to HTMXObjects' job ledger
 # (`HTMXObjects.track_job!`), so it shows on the runtime dashboard and job
-# boards like the operations HTMXObjects starts itself. Guarded twice over: an
-# HTMXObjects generation without the ledger API is skipped, and a ledger
-# failure never reaches the poller. The label never carries the cache keys —
-# they are request data — only the caller's label, the tree's own
-# description, or the property name.
+# boards like the operations HTMXObjects starts itself. A ledger failure never
+# reaches the poller. The label never carries the cache keys — they are request
+# data — only the caller's label, the tree's own description, or the property
+# name.
 function _track_job(handle, status, ip; label=nothing, req=nothing)
-    isdefined(HTMXObjects, :track_job!) || return nothing
     try
         HTMXObjects.track_job!(handle; label=_track_job_label(label, status, ip),
                                progress=status, req)
@@ -308,12 +302,8 @@ end
 # The caller should return the raw
 # value from the route instead — so this only says so, once.
 _warn_wrapped_response(@nospecialize(body)) = nothing
-_warn_wrapped_response(body::Union{HTTP.Response,HTMXObjects.MIMEResponse}) = _warn_wrapped(body)
-# `JSONResponse` exists only on newer HTMXObjects.
-@static if isdefined(HTMXObjects, :JSONResponse)
-    _warn_wrapped_response(body::HTMXObjects.JSONResponse) = _warn_wrapped(body)
-end
-_warn_wrapped(body) = @warn "polling_fetchindex: render_result returned a $(nameof(typeof(body))), which is written into the poller's HTML instead of being returned. To answer with it, resolve the IP yourself (fetchindex / fetch) and return it from the route." maxlog=1
+_warn_wrapped_response(body::Union{HTTP.Response,HTMXObjects.MIMEResponse,HTMXObjects.JSONResponse}) =
+    @warn "polling_fetchindex: render_result returned a $(nameof(typeof(body))), which is written into the poller's HTML instead of being returned. To answer with it, resolve the IP yourself (fetchindex / fetch) and return it from the route." maxlog=1
 
 # Frozen progress tree kept in the final (non-polling) response so a finished or
 # failed run can be inspected after polling stops. scoped=true → the
