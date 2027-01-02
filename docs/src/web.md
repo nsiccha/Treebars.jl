@@ -42,7 +42,23 @@ end
 nothing # hide
 ```
 
-If the report fails, `poll_report` returns an error article by default.
+If the report fails, `poll_report` returns an error article with the progress
+tree open below it. For an error the visitor can correct, such as a year
+without data, the message alone may be enough. `show_failed_progress` decides
+that for each error. Here the report throws a `DomainError` for such a year.
+
+```@example polling
+using HTMXObjects: unwrap_error
+
+function poll_checked_report(report, year, poll_url)
+    show_failed_progress(err, ctx) = !(unwrap_error(err) isa DomainError)
+    polling_fetchindex(report, year; poll_url, show_failed_progress) do rows
+        h.p("$(length(rows)) rows")
+    end
+end
+nothing # hide
+```
+
 To handle the exception yourself, add `keep_progress=false` or `sync=true`
 to the HTTP `polling_fetchindex` call. With `stream_report` the exception
 always reaches the caller.

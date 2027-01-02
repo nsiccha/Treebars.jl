@@ -11,6 +11,16 @@ floor, for example `[compat] Treebars = "0.1.1"`, so an environment that pins
 an older Treebars commit is refused when it resolves instead of failing at run
 time. Changes before 0.1.1 are recorded in the git history only.
 
+## 0.1.24
+
+- New: `polling_fetchindex(…; show_failed_progress=(err, ctx) -> …)` decides for
+  each error whether the failed run's progress tree is shown below the error
+  message. Return `false` for input the viewer can correct and `true` for a
+  crash. `err` is the caught exception (`HTMXObjects.unwrap_error(err)` is the
+  original one) and `ctx` the `error_obj` whose error hooks have just run. The
+  error is recorded and ends polling either way. Without the callback every
+  failed tree is shown, as before.
+
 ## 0.1.23
 
 - An app declares its own progress words once, as `__progress_texts__` on its

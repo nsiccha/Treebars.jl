@@ -17,7 +17,7 @@ function _polling_default_parent(req)
 end
 
 """
-    polling_fetchindex(render_result, ip, keys...; poll_context=nothing, poll_url=nothing, label=nothing, force=false, poll_interval="200ms", cancel_url="", sync=false, keep_progress=true, error_obj=nothing, req=nothing, parent=:auto, chrome=:auto, track_job=true, texts=nothing, pause=nothing, kwargs...)
+    polling_fetchindex(render_result, ip, keys...; poll_context=nothing, poll_url=nothing, label=nothing, force=false, poll_interval="200ms", cancel_url="", sync=false, keep_progress=true, show_failed_progress=Returns(true), error_obj=nothing, req=nothing, parent=:auto, chrome=:auto, track_job=true, texts=nothing, pause=nothing, kwargs...)
 
 Generic fetchindex + HTMX polling pattern. Renders the running progress
 inside a `.treebar-poller` wrapper containing a `.treebar-poller-inner`
@@ -98,7 +98,8 @@ Failure path (`keep_progress=true`, default): the compute error — re-thrown by
 `polling_fetchindex`, recorded + rendered through HTMXObjects' `safely` (disk
 log + `@error` + the app's `__on_error__`/`__error__` hooks + the opaque "caught
 an error" article), and returned alongside the kept tree inside the polling
-inner, so polling stops and the tree survives. With `keep_progress=false` the
+inner, so polling stops and the tree survives unless `show_failed_progress`
+declines it. With `keep_progress=false` the
 error propagates to HTMXObjects' route-boundary catch (a 200 HTML error article
 that replaces the polling inner, discarding the tree). Either way polling stops
 naturally — no custom OOB / HX-Retarget gymnastics.
@@ -127,6 +128,13 @@ naturally — no custom OOB / HX-Retarget gymnastics.
   `<details>` beside the recorded error. A tree that displays nothing (no
   description, step, message or counter) is left out. Set `false` for the old
   result-only / propagate-on-failure behavior; ignored on the `sync` path.
+- `show_failed_progress`: `(err, ctx) -> Bool`, asked once per answer that
+  reports a failure: `false` leaves the tree out of it, `true` (the default)
+  shows it. `err` is the exception and `ctx` the `error_obj` that `safely` just
+  handled, so the callback can reuse what an error hook noted on `ctx`. `err`
+  may wrap the original exception (`HTMXObjects.unwrap_error(err)`). The error
+  is already recorded and rendered, and a declined tree is never looked up.
+  Not called where failures propagate (`keep_progress=false` or `sync=true`).
 - `sync`: resolve now — wait for the compute and return the final fragment,
   with no poller (default `false`). The result is still wrapped in the
   `.treebar-terminal` `<div>`s: `sync` skips polling, not the wrapper. So it is
@@ -181,7 +189,7 @@ naturally — no custom OOB / HX-Retarget gymnastics.
   Stop button stay either way.
 - `kwargs...`: passed through to `fetchindex`
 """
-function polling_fetchindex(render_result, ip, keys...; poll_context=nothing, poll_url=nothing, label=nothing, force=false, poll_interval="200ms", cancel_url="", sync=false, keep_progress=true, error_obj=nothing, req=nothing, parent=:auto, chrome=:auto, track_job=true, phase_overview::Union{Bool,Symbol}=false, texts=nothing, pause=nothing, kwargs...)
+function polling_fetchindex(render_result, ip, keys...; poll_context=nothing, poll_url=nothing, label=nothing, force=false, poll_interval="200ms", cancel_url="", sync=false, keep_progress=true, show_failed_progress=Returns(true), error_obj=nothing, req=nothing, parent=:auto, chrome=:auto, track_job=true, phase_overview::Union{Bool,Symbol}=false, texts=nothing, pause=nothing, kwargs...)
     chrome in (:auto, :quiet) || throw(ArgumentError("polling_fetchindex: chrome must be :auto or :quiet, got $(repr(chrome))"))
     t = _texts(texts)
     show_pause = _pause(pause)
@@ -204,6 +212,8 @@ function polling_fetchindex(render_result, ip, keys...; poll_context=nothing, po
     # the (failed) tree via getstatus, and render the recorded error + tree
     # rather than let the throw reach HTMXObjects' route-boundary catch (which
     # would discard the tree). keep_progress=false (or sync) re-throws as before.
+    # show_failed_progress is asked after `safely`, whose hooks may have
+    # classified the error on `error_obj`, and before the status lookup.
     try
         fetchindex(ip, keys...; force, kwargs...) do rv, status
             # Parent passthrough (snag hang-pdf-embed-c-d79aad34): hang the
@@ -222,9 +232,10 @@ function polling_fetchindex(render_result, ip, keys...; poll_context=nothing, po
         end
     catch err
         (keep_progress && !sync) || rethrow()
-        _polling_wrap(_polling_inner_done(_caught_error_ex(err, error_obj, req),
-                                          _kept_progress(HTMXObjects.getstatus(ip, keys...; kwargs...), t; open=true, phase_overview));
-                      terminal=true)
+        failure = _caught_error_ex(err, error_obj, req)
+        kept = show_failed_progress(err, error_obj) ?
+            _kept_progress(HTMXObjects.getstatus(ip, keys...; kwargs...), t; open=true, phase_overview) : ""
+        _polling_wrap(_polling_inner_done(failure, kept); terminal=true)
     end
 end
 
