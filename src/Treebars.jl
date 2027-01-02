@@ -43,7 +43,8 @@ include("dispatch_parent.jl")
 """
     polling_fetchindex(render_result, ip, keys...; poll_url=nothing,
                        poll_context=nothing, poll_interval="200ms",
-                       keep_progress=true, sync=false, kwargs...)
+                       keep_progress=true, show_failed_progress=Returns(true),
+                       sync=false, kwargs...)
     polling_fetchindex(ws::WebSocket, render_result, ip, keys...;
                        id="treebar-progress", interval=0.1, kwargs...)
 
@@ -64,8 +65,14 @@ page script changes the wrapper to `.treebar-terminal`.
   fails, Treebars records the error through `HTMXObjects.safely` and returns
   a final error article with the tree open. Since 0.1.20, either outcome
   omits the Progress box when the tree has nothing to display.
+- To leave the tree out for some errors, such as input the viewer can correct,
+  pass `show_failed_progress=(err, ctx) -> …` and return `false` for them.
+  Treebars calls it after recording the error, with the exception and the
+  error context described below (`nothing` without one). `err` may wrap the
+  original exception, which `HTMXObjects.unwrap_error(err)` returns. The
+  error article and the end of polling stay the same.
 - With `keep_progress=false`, the result has no frozen tree and failures
-  propagate to the caller.
+  propagate to the caller, without a call to `show_failed_progress`.
 - With `sync=true`, wait for the value and return the final HTML fragment
   without polling or keeping a tree. Failures propagate regardless of
   `keep_progress`. The result still has the HTML wrapper.

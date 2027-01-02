@@ -67,44 +67,132 @@ end
 end
 
 @testmodule KeptProgressFixtures begin
-    using Treebars, DynamicObjects
-    export KeptProgressRuns
+    using Treebars, DynamicObjects, HTMXObjects, HTTP, Logging
+    export KeptProgressRuns, CountedRun, ended, with_error_dir
     @dynamicstruct struct KeptProgressRuns
         __status__ = initialize_progress!(:state; description="")
         plain(key) = key === :fail ? error("Synthetic failure") : "Answer"
         "Documented run"
-        documented(key) = key === :fail ? error("Synthetic failure") : "Answer"
+        documented(key) = key === :fail ? error("Synthetic failure") :
+            key === :refused ? throw(ArgumentError("Synthetic refusal")) : "Answer"
     end
-end
 
-@testitem "polling_fetchindex answers a run without a displayed step without a Progress box" setup=[KeptProgressFixtures, TreebarsTestImports] tags=[:unit, :polling] begin
-    using Logging
-    let
-    html(x) = repr(MIME"text/html"(), x)
-    runs = KeptProgressRuns()
-    function answer(ip, key)
-        poll() = html(polling_fetchindex(identity, ip, key; poll_url="/poll"))
-        with_logger(NullLogger()) do   # `safely` logs the synthetic failure
-            timedwait(() -> !occursin("hx-trigger", poll()), 30) === :ok ||
-                error("The synthetic run did not end")
-            poll()
-        end
+    # An indexed property that counts how often its progress tree is looked up.
+    struct CountedRun
+        ip::Any
+        lookups::Base.RefValue{Int}
     end
-    mktempdir() do dir
+    CountedRun(ip) = CountedRun(ip, Ref(0))
+    DynamicObjects.fetchindex(f, run::CountedRun, keys...; kw...) = fetchindex(f, run.ip, keys...; kw...)
+    DynamicObjects.getstatus(run::CountedRun, keys...; kw...) =
+        (run.lookups[] += 1; getstatus(run.ip, keys...; kw...))
+
+    # The first answer that ends the polling.
+    function ended(args...; kw...)
+        answer = ""
+        poll() = repr(MIME"text/html"(), polling_fetchindex(args...; poll_url="/poll", kw...))
+        with_logger(NullLogger()) do   # `safely` logs the synthetic failure
+            over = timedwait(30) do
+                answer = poll()
+                !occursin("hx-trigger", answer)
+            end
+            over === :ok || error("The synthetic run did not end")
+        end
+        answer
+    end
+
+    # `safely` writes its log files to a directory of this test.
+    with_error_dir(f) = mktempdir() do dir
         previous = HTMXObjects.ERROR_DIR[]
         HTMXObjects.ERROR_DIR[] = dir
         try
-            @test occursin("Answer", answer(runs.plain, :ok))
-            @test !occursin("<details", answer(runs.plain, :ok))
-            @test occursin("aria-invalid", answer(runs.plain, :fail))
-            @test !occursin("treebar-frozen", answer(runs.plain, :fail))
-            failed = answer(runs.documented, :fail)
-            @test occursin("aria-invalid", failed)
-            @test occursin("treebar-frozen", failed)
-            @test occursin("Documented run", failed)
+            f(dir)
         finally
             HTMXObjects.ERROR_DIR[] = previous
         end
     end
+end
+
+@testitem "polling_fetchindex answers a run without a displayed step without a Progress box" setup=[KeptProgressFixtures, TreebarsTestImports] tags=[:unit, :polling] begin
+    let
+    runs = KeptProgressRuns()
+    with_error_dir() do _
+        done = ended(runs.plain, :ok)
+        @test occursin("Answer", done)
+        @test !occursin("<details", done)
+        failed = ended(runs.plain, :fail)
+        @test occursin("aria-invalid", failed)
+        @test !occursin("treebar-frozen", failed)
+        failed = ended(runs.documented, :fail)
+        @test occursin("aria-invalid", failed)
+        @test occursin("treebar-frozen", failed)
+        @test occursin("Documented run", failed)
+    end
+    end
+end
+
+# An app shows a correction message alone for input it rejects, and the tree
+# for a crash of the same operation (snag use-polling-fetc-80eb1fb5).
+@testitem "show_failed_progress leaves the tree out for some errors of one operation" setup=[KeptProgressFixtures, TreebarsTestImports] tags=[:unit, :polling] begin
+    let
+    run = CountedRun(KeptProgressRuns().documented)
+    handled, asked = Any[], Any[]
+    refused = Ref(false)
+    context = (; refused, __on_error__=(err, uid, path) -> begin
+        push!(handled, (; err, logged=isfile(path)))
+        refused[] = unwrap_error(err) isa ArgumentError
+    end)
+    # Reuses what the error hook noted, so it has to run after the hook.
+    show_failed_progress = (err, ctx) -> (push!(asked, (; err, ctx)); !ctx.refused[])
+    answer(key; kw...) = ended(identity, run, key; error_obj=context, show_failed_progress, kw...)
+    terminal(html) = startswith(html, "<div class=\"treebar-terminal\"><div class=\"treebar-terminal-content\"><article")
+
+    with_error_dir() do dir
+        refusal = answer(:refused)
+        @test terminal(refusal)
+        @test occursin("aria-invalid", refusal)
+        @test !occursin("treebar-frozen", refusal) && !occursin("Documented run", refusal)
+        @test run.lookups[] == 0
+        @test only(asked).err === only(handled).err
+        @test unwrap_error(only(asked).err) == ArgumentError("Synthetic refusal")
+        @test only(asked).ctx === context
+        @test only(handled).logged && length(readdir(dir)) == 1
+
+        crash = answer(:fail)
+        @test terminal(crash)
+        @test occursin("aria-invalid", crash)
+        @test occursin("<details class=\"treebar-frozen\" open", crash)
+        @test occursin("Documented run", crash)
+        @test run.lookups[] == 1
+        @test length(asked) == length(handled) == length(readdir(dir)) == 2
+        @test asked[2].err === handled[2].err
+        @test unwrap_error(asked[2].err) == ErrorException("Synthetic failure")
+
+        # An error of the renderer is asked about too.
+        unrendered = ended(_ -> throw(ArgumentError("Synthetic refusal")), run, :ok;
+            error_obj=context, show_failed_progress)
+        @test terminal(unrendered) && !occursin("treebar-frozen", unrendered)
+        @test length(asked) == 3 && run.lookups[] == 1
+
+        # Without the callback, both errors show the tree.
+        for key in (:refused, :fail)
+            @test occursin("<details class=\"treebar-frozen\" open", ended(identity, run, key))
+        end
+    end
+
+    # Nothing to decide: a success keeps its collapsed tree, and a failure that
+    # propagates reaches the caller.
+    empty!(asked)
+    done = answer(:ok)
+    @test occursin("Answer", done) && occursin("<details class=\"treebar-frozen\"><summary>", done)
+    for kw in ((; keep_progress=false), (; sync=true)), key in (:refused, :fail)
+        err = try
+            answer(key; kw...)
+        catch err
+            err
+        end
+        @test unwrap_error(err) isa (key === :refused ? ArgumentError : ErrorException)
+    end
+    @test isempty(asked)
     end
 end
