@@ -36,8 +36,6 @@ end
     ext = Base.get_extension(Treebars, :HTMXObjectsExt)
     plain = which(ext._warn_wrapped_response, (Any,))
     @test which(ext._warn_wrapped_response, (HTMXObjects.MIMEResponse,)) != plain
-    if isdefined(HTMXObjects, :JSONResponse)
-        @test which(ext._warn_wrapped_response, (HTMXObjects.JSONResponse,)) != plain
-    end
+    @test which(ext._warn_wrapped_response, (HTMXObjects.JSONResponse,)) != plain
     end # let (restores @testset hard scope)
 end

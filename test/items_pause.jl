@@ -25,13 +25,11 @@ end
     @test ext._pause(true) === true
     @test ext._pause(false) === false
     # The page's declaration: none shows the control, a Bool is taken as is.
-    @test ext._page_pause_value(nothing) === true
-    @test ext._page_pause_value(false) === false
-    @test ext._page_pause_value(true) === true
-    @test_throws ArgumentError ext._page_pause_value("no")
-    # Outside any route nothing is declared, whether or not this HTMXObjects
-    # provides the accessor yet, so the control shows.
-    @test ext._page_pause() === nothing
+    for (declared, shown) in (nothing => true, false => false, true => true)
+        page = merge(HTMXObjects._page_meta(), (; progress_pause=declared))
+        @test HTMXObjects._with_page_meta(() -> ext._pause(nothing), page) === shown
+    end
+    # Outside any route nothing is declared, so the control shows.
     @test ext._pause(nothing) === true
     for bad in (:off, 0, "false")
         @test_throws ArgumentError ext._pause(bad)

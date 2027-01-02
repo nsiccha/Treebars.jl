@@ -4,60 +4,48 @@
 # picks the built-in texts, and the app's own texts for that language replace
 # them: the `__progress_texts__` the chain declares, read through
 # `HTMXObjects.page_progress_texts()` (snag an-app-s-own-pro-60ae5bae). An
-# HTMXObjects generation without one of these accessors declares nothing there,
+# HTMXObjects before 0.1.360 has no such accessor and declares nothing there,
 # and a render outside any answer writes the built-in English. Each public
 # entry point resolves once and threads the value down, so one render speaks
 # one language.
-_page_lang() = isdefined(HTMXObjects, :page_lang) ? HTMXObjects.page_lang() : nothing
 _page_texts() = isdefined(HTMXObjects, :page_progress_texts) ? HTMXObjects.page_progress_texts() : nothing
-_texts(::Nothing) = _declared_texts(_page_texts(), _lang_texts(_page_lang()))::TreebarTexts
+_texts(::Nothing) = _declared_texts(_page_texts(), _lang_texts(HTMXObjects.page_lang()))::TreebarTexts
 _texts(texts::TreebarTexts) = texts
 _texts(texts) = throw(ArgumentError(string(
     "texts must be a TreebarTexts, e.g. treebar_texts(:de); got ", repr(texts))))
 
 # The texts a page declares (one `TreebarTexts`, or a tuple with one per
 # language) for the language of `builtin`, or `builtin` when it declares none.
-# The language stays the page's: words in another one are not used.
+# The language stays the page's: words in another one are not used. HTMXObjects
+# has checked the declaration, one text per language, before the route ran.
 _declared_texts(::Nothing, builtin::TreebarTexts) = builtin
 _declared_texts(own::TreebarTexts, builtin::TreebarTexts) = own.locale === builtin.locale ? own : builtin
 # Read by builtins, a tuple of any length compiles nothing on the thread that
 # answers the first poll.
 function _declared_texts(@nospecialize(declared::Tuple), builtin::TreebarTexts)
-    found = nothing
     for i in 1:nfields(declared)
-        own = getfield(declared, i)
-        own isa TreebarTexts || _declared_texts_error(declared)
-        own.locale === builtin.locale || continue
-        isnothing(found) || throw(ArgumentError(string(
-            "`__progress_texts__` declares two texts for the language ", repr(own.locale), "; declare one per language")))
-        found = own
+        own = getfield(declared, i)::TreebarTexts
+        own.locale === builtin.locale && return own
     end
-    isnothing(found) ? builtin : found
+    builtin
 end
-_declared_texts(declared, ::TreebarTexts) = _declared_texts_error(declared)
-_declared_texts_error(@nospecialize(declared)) = throw(ArgumentError(string(
-    "`__progress_texts__` must be a TreebarTexts, e.g. treebar_texts(:en; polling=\"Calculating\"), ",
-    "or a tuple with one per language; got ", repr(declared))))
 
 # Whether a live region shows its pause/play control (`pause=`): the poller
 # badge's ❚❚ and a live board's Pause. An explicit Bool wins; left out, the
 # HTMXObjects answer being rendered decides, exactly as for `texts`: the
 # `__progress_pause__` its route's mount chain declares, read through
 # `HTMXObjects.page_progress_pause()` (`nothing` when the chain declares none).
-# An HTMXObjects generation without that accessor, a chain that declares
-# nothing, or a render outside any answer shows the control. A visitor-facing
-# app declares `__progress_pause__ = false` once on its root (snag
-# visitor-apps-can-148cfaf6). Resolved once per public entry point and threaded
-# down, like the texts.
-_page_pause() = isdefined(HTMXObjects, :page_progress_pause) ? HTMXObjects.page_progress_pause() : nothing
-_pause(::Nothing) = _page_pause_value(_page_pause())
+# A chain that declares nothing, or a render outside any answer, shows the
+# control. A visitor-facing app declares `__progress_pause__ = false` once on
+# its root (snag visitor-apps-can-148cfaf6). Resolved once per public entry
+# point and threaded down, like the texts.
+function _pause(::Nothing)
+    declared = HTMXObjects.page_progress_pause()
+    isnothing(declared) || declared::Bool
+end
 _pause(pause::Bool) = pause
 _pause(pause) = throw(ArgumentError(string(
     "pause must be true, false, or nothing to follow the page's `__progress_pause__`; got ", repr(pause))))
-_page_pause_value(::Nothing) = true
-_page_pause_value(pause::Bool) = pause
-_page_pause_value(pause) = throw(ArgumentError(string(
-    "HTMXObjects.page_progress_pause() must return true, false or nothing; got ", repr(pause))))
 
 # Both renderers use the pill labels in TreebarTexts declaration order.
 const _PILLS = map(filter(k -> startswith(string(k), "pill_"), Treebars._TEXT_NAMES)) do label

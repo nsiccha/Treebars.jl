@@ -17,7 +17,7 @@ TestItemRunner = "f8b46487-2199-4994-9208-9a1283c18c0a"
 Treebars = "e1e568c4-3a56-40a4-95fa-9b9c6c16fccb"
 
 [compat]
-HTMXObjects = "0.1.335"
+HTMXObjects = "0.1.360"
 HTTP = "1, 2"
 JSON = "1"
 SelectiveTests = "0.1.2"
@@ -31,15 +31,15 @@ rev = "e1198b45970f68eb507df5088696ce49684c7eff"
 
 [sources.DynamicObjects]
 url = "https://github.com/nsiccha/DynamicObjects.jl"
-rev = "ac3f6f6c1e367c6fefdd50cbccba226aece444ce"
+rev = "159b65bcb6c819b93a67b22e33c0b4464d4fa97b"
 
 [sources.HTMX]
 url = "https://github.com/nsiccha/HTMX.jl"
-rev = "a6660877d2155d1bc6d672a16f4a499d61e2db0e"
+rev = "018e358d68952f0512c5c6466d8f9ff3e93e1dc2"
 
 [sources.HTMXObjects]
 url = "https://github.com/nsiccha/HTMXObjects.jl"
-rev = "9d942b71801276445b5272b159e2927a84a60c3c"
+rev = "dab473c7c9c45ce208483dc0aee954c5c74032d1"
 
 [sources.Treebars]
 path = ".."
